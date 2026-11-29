@@ -301,6 +301,34 @@ describe("AT publishing: the board's programs and live objects", () => {
             assert.match(await reason('asc weather.ts -O3'), /"build" is \{/);
         });
 
+        it('publishes the other shared types a program sets, and refuses a list it cannot hold to', async () => {
+            testConfig.atProto.publishing.assets = [
+                program({ manifest: { ...Manifest, moreValues: ['counter', 'status'] } }),
+            ];
+            await call(Assets.publishAssets);
+            assert.deepEqual(repo[Item][sha(Module)].value.manifest.moreValues, [
+                'counter',
+                'status',
+            ]);
+            for (const moreValues of [
+                'counter',
+                ['counter', 'counter'],
+                [Manifest.values],
+                ['a', 'b', 'c', 'd'],
+                [7],
+            ]) {
+                testConfig.atProto.publishing.assets = [
+                    program({ manifest: { ...Manifest, moreValues } }),
+                ];
+                const result = await call(Assets.publishAssets);
+                assert.match(
+                    result.refused.map(r => r.reason).join(' | '),
+                    /"moreValues"/,
+                    JSON.stringify(moreValues)
+                );
+            }
+        });
+
         it('lets nobody copy a program whose licence is not an open one', async () => {
             testConfig.atProto.publishing.assets = [
                 program({ licence: { id: 'custom', text: 'Ask first' } }),

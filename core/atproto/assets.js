@@ -264,7 +264,9 @@ function listed(config) {
     return { pieces: out, refused, modelsRefused };
 }
 
-//  A program's manifest, checked: { fetch, values, credit }, or why not
+//  A program's manifest, checked: { fetch, values, moreValues, credit }, or
+//  why not. moreValues: up to three other shared types it sets, each under
+//  its type's name (the hub's build_value_types.md §2.2)
 //  |names|: its source's file names, one of which a build starts from
 function programManifest(m, names = []) {
     if (!_.isPlainObject(m)) {
@@ -280,6 +282,15 @@ function programManifest(m, names = []) {
     const values = text(m.values, 32);
     if (!values) {
         return 'its manifest names the "values" it sets, a shared type: "weather", say';
+    }
+    const more = undefined === m.moreValues ? [] : m.moreValues;
+    if (
+        !Array.isArray(more) ||
+        more.length > 3 ||
+        more.some(t => !text(t, 32) || t !== text(t, 32) || t === values) ||
+        _.uniq(more).length !== more.length
+    ) {
+        return 'the "moreValues" in its manifest lists at most 3 other shared types, each once: [ "counter" ]';
     }
     const credit = [];
     for (const c of _.castArray(m.credit || []).slice(0, 3)) {
@@ -297,6 +308,7 @@ function programManifest(m, names = []) {
     return {
         fetch: _.uniq(fetch.map(h => h.toLowerCase())),
         values,
+        ...(more.length ? { moreValues: more } : {}),
         ...(credit.length ? { credit } : {}),
         ...(build ? { build } : {}),
     };

@@ -47,6 +47,7 @@ exports.SpaceModel = SpaceModel;
 exports.renderMap = renderMap;
 exports.gridText = gridText;
 exports.movesText = movesText;
+exports.clocksText = clocksText;
 exports.describeObject = describeObject;
 exports.parseIrc = parseIrc;
 exports.hubCall = hubCall;
@@ -531,6 +532,38 @@ function movesText(v) {
         n++;
     }
     return out.join(' ');
+}
+
+//
+//  A chess game's clocks at |now| (the hub's build_object_actions.md
+//  §6.6): each side's time left, the side to move's counted down from
+//  when it started running: "White 4:05 (running), Black 5:00". Empty
+//  without a clock
+//
+function clockText(ms) {
+    const s = Math.ceil(Math.max(0, ms) / 1000);
+    const two = n => String(n).padStart(2, '0');
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+}
+
+function clocksText(v, now) {
+    if (!Number.isFinite(v.whiteClock) || !Number.isFinite(v.blackClock)) {
+        return '';
+    }
+    const since = 'string' === typeof v.clockSince ? Date.parse(v.clockSince) : NaN;
+    const running = Number.isFinite(since)
+        ? 'black' === v.turn
+            ? 'black'
+            : 'white'
+        : null;
+    const gone = running ? Math.max(0, now - since) : 0;
+    const side = (name, left) =>
+        `${'white' === name ? 'White' : 'Black'} ${clockText(
+            left - (running === name ? gone : 0)
+        )}${running === name ? ' (running)' : ''}`;
+    return `${side('white', v.whiteClock)}, ${side('black', v.blackClock)}`;
 }
 
 //

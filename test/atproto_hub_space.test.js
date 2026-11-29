@@ -536,6 +536,25 @@ describe('The hub space door', () => {
             assert.match(lines[1], /\|12r/);
         });
 
+        it('says its clocks, the running one counted down', () => {
+            const since = Date.parse('2026-11-29T12:00:00Z');
+            const v = {
+                turn: 'white',
+                whiteClock: 300000,
+                blackClock: 3600000,
+                clockSince: '2026-11-29T12:00:00.000Z',
+            };
+            assert.equal(
+                HubSpace.clocksText(v, since + 55000),
+                'White 4:05 (running), Black 1:00:00'
+            );
+            assert.equal(
+                HubSpace.clocksText({ ...v, clockSince: undefined }, since),
+                'White 5:00, Black 1:00:00'
+            );
+            assert.equal(HubSpace.clocksText({ turn: 'white' }, since), '');
+        });
+
         it('numbers the moves, from the start or a later position', () => {
             assert.equal(
                 HubSpace.movesText({ history: 'e4 e5 Nf3 Nc6 Bb5' }),

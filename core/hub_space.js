@@ -474,7 +474,12 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             turned: !!me && seat(v.black) === me && seat(v.white) !== me,
         });
         (board || []).forEach(line => this.addLine(line));
-        //  the latest moves, as many as fit a line
+        //  its clocks, as they stand, and the latest moves, as many as fit a
+        //  line
+        const clocks = board ? HubSpace.clocksText(v, Date.now()) : '';
+        if (clocks) {
+            this.addLine(`|08Clocks: |07${safe(clocks, 80)}`);
+        }
         const moves = board ? HubSpace.movesText(v) : '';
         if (moves) {
             const said = moves + ('string' === typeof v.result ? ` ${v.result}` : '');

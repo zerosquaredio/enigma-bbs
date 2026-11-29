@@ -431,12 +431,20 @@ const Skies = [
     [95, 'thunderstorm'],
 ];
 
-//  A live object's values in words: for the weather, the sky and the
-//  temperature in both scales, as a terminal can't offer a choice
-function describeObject(o) {
-    const v = o.values && 'object' === typeof o.values ? o.values : {};
+//  A number as a terminal shows it: grouped, at most two decimals
+function num(n) {
+    return Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+}
+
+//  One value type's values in words (the hub's build_value_types.md §2.1):
+//  for the weather, the sky and the temperature in both scales, as a
+//  terminal can't offer a choice
+function typeWords(kind, v) {
     const parts = [];
-    if ('weather' === o.kind) {
+    const text = (t, max = 40) => ('string' === typeof t ? clean(t, max) : '');
+    const unit = 'string' === typeof v.unit && v.unit ? ` ${text(v.unit, 16)}` : '';
+    const label = 'string' === typeof v.label && v.label ? `${text(v.label)} ` : '';
+    if ('weather' === kind) {
         if (Number.isFinite(v.code)) {
             const sky = Skies.filter(([from]) => v.code >= from).pop();
             if (sky) {
@@ -448,7 +456,50 @@ function describeObject(o) {
             const f = Math.round(v.temperature * 1.8 + 32);
             parts.push(`${c}°C (${f}°F)`);
         }
+    } else if ('counter' === kind) {
+        if (Number.isFinite(v.value)) {
+            parts.push(`${label}${num(v.value)}${unit}`);
+        }
+    } else if ('status' === kind) {
+        const state = ['good', 'warning', 'bad'].includes(v.state) ? `(${v.state})` : '';
+        const said = [text(v.text, 80), state].filter(Boolean).join(' ');
+        if (said) {
+            parts.push(said);
+        }
+    } else if ('gauge' === kind) {
+        const min = Number.isFinite(v.min) ? v.min : 0;
+        const max = Number.isFinite(v.max) ? v.max : 100;
+        if (Number.isFinite(v.value) && max > min) {
+            parts.push(`${label}${num(v.value)}${unit} of ${num(min)} to ${num(max)}`);
+        }
+    } else if ('price' === kind) {
+        if (Number.isFinite(v.amount)) {
+            let said = `${label}${num(v.amount)}${
+                'string' === typeof v.currency && v.currency
+                    ? ` ${text(v.currency, 10)}`
+                    : ''
+            }`;
+            if (Number.isFinite(v.change)) {
+                said += `, ${v.change < 0 ? 'down' : 'up'} ${num(Math.abs(v.change))}%${
+                    'string' === typeof v.period && v.period
+                        ? ` over ${text(v.period, 16)}`
+                        : ''
+                }`;
+            }
+            parts.push(said);
+        }
     }
+    return parts;
+}
+
+//  A live object's values in words: each of its types, the first first
+//  (its others' values are in |more|, by type)
+function describeObject(o) {
+    const obj = v => (v && 'object' === typeof v && !Array.isArray(v) ? v : {});
+    const kinds = Array.isArray(o.kinds) && o.kinds.length ? o.kinds : [o.kind];
+    const parts = kinds.flatMap((kind, i) =>
+        typeWords(kind, 0 === i ? obj(o.values) : obj(obj(o.more)[kind]))
+    );
     return parts.length ? parts.join(', ') : 'no reading yet';
 }
 

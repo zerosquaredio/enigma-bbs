@@ -268,6 +268,61 @@ describe('The hub space door', () => {
             }
         });
 
+        it('says the other shared types in words, and every type an object has', () => {
+            const object = (id, kind, values, extra = {}) => ({
+                id: `object:did:plc:cool/${id}`,
+                type: 'object',
+                owner: 'leaf:coolbbs',
+                title: id,
+                kind,
+                zone: null,
+                look: { badge: true, credit: [] },
+                values,
+                updatedAt: '2026-11-28T12:00:00Z',
+                stale: false,
+                page: `/objects/coolbbs/${id}`,
+                ...extra,
+            });
+            const model = new HubSpace.SpaceModel();
+            const base = snapshot();
+            model.apply(
+                snapshot({
+                    entities: [
+                        ...base.entities,
+                        object('Online', 'counter', { value: 1234, unit: 'players' }),
+                        object('Server', 'status', { text: 'Up', state: 'good' }),
+                        object('Load', 'gauge', { value: 3, max: 8, unit: 'jobs' }),
+                        object('Coin', 'price', {
+                            amount: 61200.5,
+                            currency: 'USD',
+                            change: -2,
+                            period: '24h',
+                        }),
+                        object(
+                            'Station',
+                            'weather',
+                            { temperature: 4.2 },
+                            {
+                                kinds: ['weather', 'counter'],
+                                more: { counter: { value: 12, unit: 'readings' } },
+                            }
+                        ),
+                    ],
+                })
+            );
+            const lines = HubSpace.renderMap(model, { width: 76, height: 20 }).split(
+                '\n'
+            );
+            const at = lines.findIndex(l => /Cool BBS/.test(l));
+            assert.deepEqual(lines.slice(at + 1, at + 6), [
+                '  |03Coin: 61,200.5 USD, down 2% over 24h',
+                '  |03Load: 3 jobs of 0 to 8',
+                '  |03Online: 1,234 players',
+                '  |03Server: Up (good)',
+                '  |03Station: 4.2°C (40°F), 12 readings',
+            ]);
+        });
+
         it("with places, puts the member's place first and finds what is in it", () => {
             const model = new HubSpace.SpaceModel();
             const zone = (id, title, extra = {}) => ({

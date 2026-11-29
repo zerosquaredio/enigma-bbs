@@ -268,6 +268,91 @@ describe('The hub space door', () => {
             }
         });
 
+        it("with places, puts the member's place first and finds what is in it", () => {
+            const model = new HubSpace.SpaceModel();
+            const zone = (id, title, extra = {}) => ({
+                id: `zone:${id}`,
+                type: 'zone',
+                name: id,
+                title,
+                description: '',
+                owner: null,
+                open: true,
+                exits: [],
+                room: `#p-${id}`,
+                entry: false,
+                ...extra,
+            });
+            model.apply({
+                $type: 'nexus.cyberspace.dev.space.snapshot',
+                version: 1,
+                seq: 1,
+                you: 'person:me',
+                entities: [
+                    {
+                        id: 'leaf:coolbbs',
+                        type: 'leaf',
+                        name: 'coolbbs',
+                        title: 'Cool BBS',
+                        online: true,
+                        zone: 'zone:entry',
+                    },
+                    zone('entry', 'The Entryway', {
+                        entry: true,
+                        exits: [{ name: 'north', to: 'zone:garden' }],
+                    }),
+                    zone('garden', 'The Garden'),
+                    {
+                        id: 'person:me',
+                        type: 'person',
+                        label: '@me.example',
+                        did: 'did:plc:me',
+                        kind: 'account',
+                    },
+                    {
+                        id: 'person:ana',
+                        type: 'person',
+                        label: '@ana.example',
+                        did: 'did:plc:ana',
+                        kind: 'account',
+                    },
+                ],
+                presence: [
+                    {
+                        id: 'a',
+                        person: 'person:me',
+                        place: 'zone:garden',
+                        source: 'world',
+                        near: 'exit:south',
+                    },
+                    {
+                        id: 'b',
+                        person: 'person:ana',
+                        place: 'zone:garden',
+                        source: 'world',
+                        near: 'person:me',
+                    },
+                ],
+                groups: [],
+                links: [],
+            });
+            assert.equal(model.myZone().id, 'zone:garden');
+            assert.deepEqual(
+                model.places().map(p => p.id),
+                ['zone:garden', 'zone:entry', 'leaf:coolbbs']
+            );
+            assert.equal(model.findHere('ana'), 'person:ana');
+            assert.equal(model.findHere('@AN'), 'person:ana');
+            assert.equal(model.findHere('cool'), null, 'the board is in the entryway');
+            assert.equal(model.nameOf('exit:south'), 'the way south');
+            const lines = HubSpace.renderMap(model, { width: 76, height: 8 }).split('\n');
+            assert.match(
+                lines[0],
+                /^\|11The Garden +\|08you here +\|14@me\.example\|08, \|07@ana\.example$/
+            );
+            assert.match(lines[1], /^\|11The Entryway +\|08place +\|08nobody$/);
+        });
+
         it('draws a line a place, the viewer picked out, cut to fit', () => {
             const model = new HubSpace.SpaceModel();
             model.apply(snapshot());
@@ -571,6 +656,8 @@ describe('The hub space door', () => {
                 text: 'hi |14[2Jthere',
                 time: '2026-11-18T10:00:00.000Z',
                 own: false,
+                action: false,
+                channel: null,
             });
 
             assert.equal(chat.send('hello'), true);
@@ -708,6 +795,61 @@ describe('The hub space door', () => {
         assert.deepEqual(model.people(), [
             { id: 'person:via:coolbbs:1', label: 'bob via coolbbs' },
         ]);
+    });
+
+    it("talks in its place's room, follows the hub's moves, and keeps its channels", () => {
+        HubSpace._setFetch(() =>
+            Promise.resolve({ ok: false, json: () => Promise.resolve({}) })
+        );
+        const chat = new HubSpace.HubChat(
+            { origin: 'https://hub.test', token: 't' },
+            new URLSearchParams()
+        );
+        const sent = [];
+        const notices = [];
+        const messages = [];
+        chat.raw = line => sent.push(line);
+        chat.on('notice', t => notices.push(t));
+        chat.on('message', m => messages.push(m));
+        chat.labels.set('did:plc:ana', '@ana');
+        chat.ticket = {
+            did: 'did:plc:me',
+            nick: 'me',
+            room: '#space',
+            channels: ['#trade'],
+            token: 'x',
+        };
+        chat.onLine(':me!u@h JOIN #space');
+        assert.equal(chat.joined, true);
+        assert.equal(chat.send('hello'), true);
+        assert.equal(sent.pop(), 'PRIVMSG #space :hello');
+        //  the hub moves them: their place's room changes
+        chat.onLine(':me!u@h PART #space');
+        chat.onLine(':me!u@h JOIN #p-garden');
+        chat.send('hi');
+        assert.equal(sent.pop(), 'PRIVMSG #p-garden :hi');
+        chat.onLine('@account=did:plc:ana :ana!u@h PRIVMSG #space :not heard here');
+        chat.onLine(
+            '@account=did:plc:ana :ana!u@h PRIVMSG #p-garden :\x01ACTION waves\x01'
+        );
+        assert.deepEqual(
+            messages.map(m => [m.text, m.action, m.channel]),
+            [['waves', true, null]]
+        );
+        //  channels: only once joined
+        assert.equal(chat.send('selling', { room: '#trade' }), false);
+        assert.match(notices.pop(), /Join #trade first/);
+        assert.equal(chat.channel('#nowhere', true), false);
+        assert.equal(chat.channel('#trade', true), true);
+        assert.equal(sent.pop(), 'JOIN #trade');
+        chat.onLine(':me!u@h JOIN #trade');
+        assert.equal(chat.send('selling a lamp', { room: '#TRADE' }), true);
+        assert.equal(sent.pop(), 'PRIVMSG #trade :selling a lamp');
+        chat.onLine('@account=did:plc:ana :ana!u@h PRIVMSG #trade :how much?');
+        assert.deepEqual(messages.pop().channel, '#trade');
+        assert.equal(chat.send('waves', { action: true }), true);
+        assert.equal(sent.pop(), 'PRIVMSG #p-garden :\x01ACTION waves\x01');
+        chat.stop();
     });
 
     it('reads IRC lines, with their tags', () => {

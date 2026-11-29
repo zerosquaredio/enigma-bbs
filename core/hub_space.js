@@ -31,6 +31,10 @@ exports.moduleInfo = {
 //  only, as on the hub's page), /mutes, /report someone to the hub's admin,
 //  and /help.
 //
+//  Places (hub H23, F24): the hub's world as a MUD. What you say is heard in
+//  the place you stand in; /look, /go (or an exit's name, as /north),
+//  /approach, /who, /channels, /join, /leave, /me, and #channel text.
+//
 
 const FormIds = {
     main: 0,
@@ -62,7 +66,7 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             sendChatMessage: (formData, extraArgs, cb) => {
                 const input = this.getView('main', MciViewIds.input);
                 const text = input ? input.getData() : '';
-                if (text && '/' === text.trim()[0]) {
+                if (text && ('/' === text.trim()[0] || '#' === text.trim()[0])) {
                     this.command(text.trim());
                 } else if (text && this.chat) {
                     this.chat.send(text);
@@ -135,7 +139,14 @@ exports.getModule = class HubSpaceModule extends MenuModule {
         }
 
         this.live = new HubSpace.HubLive(found.settings, found.query);
-        this.live.on('change', () => this.redrawSoon());
+        this.live.on('change', () => {
+            this.redrawSoon();
+            this.arrived();
+        });
+        this.live.on('notice', text =>
+            this.addLine(`|08${HubSpace.pipeSafe(text, 300)}`)
+        );
+        this.live.on('moved', m => this.moved(m));
         this.live.on('status', text =>
             this.setStatus('live', 'live' === text ? '' : text)
         );
@@ -158,9 +169,8 @@ exports.getModule = class HubSpaceModule extends MenuModule {
         this.chat.on('status', text => {
             if ('connected' === text) {
                 this.setStatus('chat', '');
-                this.addLine(
-                    `|08You are in |11${HubSpace.pipeSafe(this.chat.ticket.room, 40)}|08.`
-                );
+                //  where they stand is said when the model has it
+                this.arrived();
             } else {
                 this.setStatus('chat', text);
             }
@@ -196,6 +206,11 @@ exports.getModule = class HubSpaceModule extends MenuModule {
     command(text) {
         const word = text.split(/\s+/, 1)[0].toLowerCase();
         const rest = text.slice(word.length).trim();
+        if ('#' === word[0]) {
+            return this.chat
+                ? this.chat.send(rest, { room: word })
+                : this.addLine('|08You can only watch from here.');
+        }
         switch (word) {
             case '/mute':
                 return this.mute(rest);
@@ -205,18 +220,205 @@ exports.getModule = class HubSpaceModule extends MenuModule {
                 return this.listMutes();
             case '/report':
                 return this.report(rest);
-            default:
+            case '/look':
+            case '/l':
+                return this.look(rest);
+            case '/who':
+                return this.who();
+            case '/go':
+                return rest
+                    ? this.move('go', { exit: rest })
+                    : this.addLine('|08Go which way?');
+            case '/approach':
+            case '/near':
+                return this.approach(rest);
+            case '/me':
+                return this.chat
+                    ? this.chat.send(rest, { action: true })
+                    : this.addLine('|08You can only watch from here.');
+            case '/channels':
+                return this.listChannels();
+            case '/join':
+            case '/leave':
+                return this.chat
+                    ? this.chat.channel(rest, '/join' === word)
+                    : this.addLine('|08You can only watch from here.');
+            case '/help':
                 return this.help();
         }
+        //  an exit's name, as /north
+        const zone = this.live && this.live.model.myZone();
+        const exit = word.slice(1);
+        if (
+            zone &&
+            exit &&
+            (zone.exits || []).some(x => String(x.name).startsWith(exit))
+        ) {
+            return this.move('go', { exit });
+        }
+        return this.help();
     }
 
     help() {
         [
+            '|07/look |08[name]      the place you are in, or who is in it',
+            '|07/go |08exit          go out by an exit (or just |07/north|08, ...)',
+            '|07/approach |08name    walk up to someone or something here',
+            '|07/who               |08who is where',
+            '|07/me |08waves         an emote',
+            '|07/channels          |08the hub-wide channels; |07/join |08or |07/leave |08one',
+            '|07#channel |08text     talk on a channel you joined',
             '|07/mute |08name        hide someone from yourself, here and on the hub',
             '|07/unmute |08name      show them again',
             '|07/mutes             |08who you muted',
             "|07/report |08name what  tell the hub's admin, with what was just said",
         ].forEach(line => this.addLine(line));
+    }
+
+    //  ── Places (hub H23) ──
+
+    move(kind, fields) {
+        if (!this.chat) {
+            return this.addLine('|08You can only watch from here.');
+        }
+        if (!this.live || !this.live.send(kind, fields)) {
+            this.addLine('|08Not connected to the hub just now; try again.');
+        }
+    }
+
+    approach(rest) {
+        const model = this.live && this.live.model;
+        if (!rest) {
+            return this.move('approach', { near: null });
+        }
+        const found = model && model.findHere(rest);
+        if (!found) {
+            return this.addLine(
+                `|08Nothing here called |07${HubSpace.pipeSafe(rest, 40)}|08.`
+            );
+        }
+        this.move('approach', { near: found });
+    }
+
+    //  When the member's place changes (they arrive, or go), say where
+    arrived() {
+        const zone = this.live && this.live.model.myZone();
+        if (zone && zone.id !== this.shownZone) {
+            this.shownZone = zone.id;
+            this.look();
+        }
+    }
+
+    look(rest) {
+        const model = this.live && this.live.model;
+        const zone = model && model.myZone();
+        if (!zone) {
+            return this.addLine(
+                this.chat
+                    ? "|08You aren't standing anywhere yet."
+                    : '|08Only those who can talk stand in the world.'
+            );
+        }
+        const safe = (t, n) => HubSpace.pipeSafe(String(t || ''), n);
+        if (rest) {
+            const found = model.findHere(rest);
+            if (!found) {
+                return this.addLine(`|08Nobody here called |07${safe(rest, 40)}|08.`);
+            }
+            const s = model.standing(found);
+            return this.addLine(
+                `|07${safe(model.nameOf(found), 60)}|08${s && s.near ? `, by ${safe(model.nameOf(s.near), 60)}` : found.startsWith('person:') ? ', at the entrance' : ''}.`
+            );
+        }
+        this.addLine(`|11${safe(zone.title, 60)}`);
+        if (zone.description) {
+            this.addLine(`|07${safe(zone.description, 1000)}`);
+        }
+        const exits = (zone.exits || []).map(x => {
+            const to = model.state.entities.get(x.to);
+            return `|07${safe(x.name, 24)}|08${to ? ` (${safe(to.title, 40)})` : ''}`;
+        });
+        this.addLine(
+            exits.length
+                ? `|08Ways out: ${exits.join('|08, ')}|08.`
+                : '|08No ways out but leaving.'
+        );
+        const others = model.inZone(zone.id).filter(p => p.person !== model.you);
+        this.addLine(
+            others.length
+                ? `|08Here: ${others
+                      .map(
+                          p =>
+                              `|07${safe(model.nameOf(p.person), 40)}|08${p.near ? ` (by ${p.near === model.you ? 'you' : safe(model.nameOf(p.near), 40)})` : ''}`
+                      )
+                      .join('|08, ')}|08.`
+                : '|08Nobody else is here.'
+        );
+        const boards = [...model.state.entities.values()].filter(
+            e => 'leaf' === e.type && e.zone === zone.id
+        );
+        if (boards.length) {
+            this.addLine(
+                `|08Boards: |07${boards.map(b => safe(b.title || b.name, 40)).join('|08, |07')}`
+            );
+        }
+    }
+
+    who() {
+        const model = this.live && this.live.model;
+        const zones = model ? model.zones() : [];
+        if (!zones.length) {
+            return this.addLine('|08This hub has no places.');
+        }
+        for (const z of zones) {
+            const people = model
+                .inZone(z.id)
+                .map(p => HubSpace.pipeSafe(model.nameOf(p.person), 40));
+            this.addLine(
+                `|11${HubSpace.pipeSafe(z.title, 40)}|08: ${people.length ? `|07${people.join('|08, |07')}` : 'nobody'}`
+            );
+        }
+    }
+
+    listChannels() {
+        const channels =
+            this.chat && this.chat.ticket ? this.chat.ticket.channels || [] : [];
+        if (!channels.length) {
+            return this.addLine('|08This hub has no channels.');
+        }
+        this.addLine(
+            `|08Channels: ${channels
+                .map(
+                    c =>
+                        `|07${HubSpace.pipeSafe(c, 40)}${this.chat.channels.has(String(c).toLowerCase()) ? '|08 (joined)' : ''}`
+                )
+                .join('|08, ')}`
+        );
+    }
+
+    //  Who arrives, leaves, or walks up to the member, in their place
+    moved(m) {
+        const model = this.live && this.live.model;
+        const zone = model && model.myZone();
+        if (!zone || !m || m.person === model.you) {
+            return;
+        }
+        const who = `|07${HubSpace.pipeSafe(model.nameOf(m.person), 40)}|08`;
+        const fromHere = m.from && m.from.zone === zone.id;
+        const toHere = m.to && m.to.zone === zone.id;
+        const way = near =>
+            near && String(near).startsWith('exit:')
+                ? ` from the ${HubSpace.pipeSafe(String(near).slice(5), 24)}`
+                : '';
+        if (toHere && !fromHere) {
+            this.addLine(`${who} ${m.from ? `arrives${way(m.to.near)}` : 'steps in'}.`);
+        } else if (fromHere && !toHere) {
+            this.addLine(
+                `${who} ${m.to ? `leaves${m.exit ? ` by the ${HubSpace.pipeSafe(m.exit, 24)}` : ''}` : 'steps out'}.`
+            );
+        } else if (fromHere && toHere && m.to.near === model.you) {
+            this.addLine(`${who} walks up to you.`);
+        }
     }
 
     //  Everyone shown here but the member: on the map, and in the room
@@ -333,7 +535,7 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             { person: found.person.id, note: found.rest.slice(0, 1000) },
             () =>
                 this.addLine(
-                    `|08Reported |07${label}|08 to the hub's admin, with what was said in the room lately.`
+                    `|08Reported |07${label}|08 to the hub's admin, with what was said here lately.`
                 )
         );
     }
@@ -385,8 +587,14 @@ exports.getModule = class HubSpaceModule extends MenuModule {
         const when = moment(m.time || undefined);
         const time = (when.isValid() ? when : moment()).format('HH:mm');
         const color = m.own ? '|14' : '|11';
+        const channel = m.channel ? `|03[${HubSpace.pipeSafe(m.channel, 33)}] ` : '';
+        if (m.action) {
+            return this.addLine(
+                `|08${time} ${channel}|07* ${color}${HubSpace.pipeSafe(m.label, 60)} |07${HubSpace.pipeSafe(m.text, 1000)}`
+            );
+        }
         this.addLine(
-            `|08${time} ${color}${HubSpace.pipeSafe(m.label, 60)}|08: |07${HubSpace.pipeSafe(m.text, 1000)}`
+            `|08${time} ${channel}${color}${HubSpace.pipeSafe(m.label, 60)}|08: |07${HubSpace.pipeSafe(m.text, 1000)}`
         );
     }
 

@@ -262,7 +262,9 @@ SpaceModel.prototype.apply = function (message) {
     return true;
 };
 
-//  The room first, then boards that are up, then the rest, each by name
+//  The room first, then boards that are up, then the rest, each by name.
+//  With places (hub H23): the member's place (or the entryway), the other
+//  places, then the boards
 SpaceModel.prototype.places = function () {
     const rooms = [];
     const up = [];
@@ -275,7 +277,95 @@ SpaceModel.prototype.places = function () {
             (e.online ? up : down).push(e);
         }
     }
+    const zones = this.zones();
+    if (zones.length) {
+        const shown = this.myZone() || zones[0];
+        return [
+            shown,
+            ...zones.filter(z => z !== shown),
+            ...up.sort(byName),
+            ...down.sort(byName),
+        ];
+    }
     return [...rooms.sort(byName), ...up.sort(byName), ...down.sort(byName)];
+};
+
+//  ── Places (hub H23) ──
+
+//  The places, the entryway first, then by title
+SpaceModel.prototype.zones = function () {
+    const out = [];
+    for (const e of this.state.entities.values()) {
+        if ('zone' === e.type) {
+            out.push(e);
+        }
+    }
+    return out.sort(
+        (a, b) => !!b.entry - !!a.entry || String(a.title).localeCompare(String(b.title))
+    );
+};
+
+//  Where someone stands in the world (the member, by default), if they do
+SpaceModel.prototype.standing = function (personId = this.you) {
+    for (const p of this.state.presence.values()) {
+        if (p.person === personId && 'world' === p.source) {
+            return p;
+        }
+    }
+    return null;
+};
+
+//  The place the member stands in, if they do
+SpaceModel.prototype.myZone = function () {
+    const s = this.standing();
+    const z = s ? this.state.entities.get(s.place) : null;
+    return z && 'zone' === z.type ? z : null;
+};
+
+//  Who stands in a place: their presence items
+SpaceModel.prototype.inZone = function (zoneId) {
+    return [...this.state.presence.values()].filter(
+        p => p.place === zoneId && 'world' === p.source
+    );
+};
+
+//  What an id is called: a person, board, object, place, or an exit
+SpaceModel.prototype.nameOf = function (id) {
+    if (!id) {
+        return 'the entrance';
+    }
+    if (String(id).startsWith('exit:')) {
+        return `the way ${String(id).slice(5)}`;
+    }
+    const e = this.state.entities.get(id);
+    return e ? String(e.label || e.title || e.name || 'something') : 'something';
+};
+
+//  Someone or something in the member's place, by the start of its name
+SpaceModel.prototype.findHere = function (text) {
+    const zone = this.myZone();
+    const want = String(text || '')
+        .trim()
+        .replace(/^@/, '')
+        .toLowerCase();
+    if (!zone || !want) {
+        return null;
+    }
+    const named = id => this.nameOf(id).replace(/^@/, '').toLowerCase();
+    const person = this.inZone(zone.id).find(
+        p => p.person !== this.you && named(p.person).startsWith(want)
+    );
+    if (person) {
+        return person.person;
+    }
+    for (const e of this.state.entities.values()) {
+        if (('leaf' === e.type || 'object' === e.type) && e.zone === zone.id) {
+            if (named(e.id).startsWith(want)) {
+                return e.id;
+            }
+        }
+    }
+    return null;
 };
 
 //  Who is at a place: the viewer first, then by name
@@ -380,11 +470,21 @@ function renderMap(model, { width = 76, height = 8 } = {}) {
     const room = Math.max(10, width - NameWidth - StateWidth);
     const lines = places
         .map(place => {
+            const zone = 'zone' === place.type;
             const name =
                 'room' === place.type ? place.name : place.title || place.name || '';
             const shown = clean(name, NameWidth - 1).padEnd(NameWidth);
+            const mine = zone && model.myZone() === place;
             const state = (
-                'room' === place.type ? 'chat' : place.online ? 'online' : 'offline'
+                zone
+                    ? mine
+                        ? 'you here'
+                        : 'place'
+                    : 'room' === place.type
+                      ? 'chat'
+                      : place.online
+                        ? 'online'
+                        : 'offline'
             ).padEnd(StateWidth);
             const people = model.peopleAt(place.id);
             let used = 0;
@@ -402,7 +502,7 @@ function renderMap(model, { width = 76, height = 8 } = {}) {
                 names.push(`${color}${label.replace(/\|/g, '||')}`);
             }
             const nameColor =
-                'room' === place.type ? '|11' : place.online ? '|15' : '|08';
+                'room' === place.type || zone ? '|11' : place.online ? '|15' : '|08';
             const line = `${nameColor}${shown.replace(/\|/g, '||')}|08${state}${
                 names.length ? names.join('|08, ') : '|08nobody'
             }`;
@@ -533,6 +633,19 @@ class HubLive extends EventEmitter {
                 this.attempts = 0;
                 this.emit('status', 'live');
             }
+            //  places (hub H23): the hub's answer to this member alone, and
+            //  who moved where
+            if (message && 'string' === typeof message.$type) {
+                if (
+                    message.$type.endsWith('.notice') &&
+                    'string' === typeof message.text
+                ) {
+                    return this.emit('notice', clean(message.text, 300));
+                }
+                if (message.$type.endsWith('.moved') && this.model.ready) {
+                    return this.emit('moved', message);
+                }
+            }
             if (this.model.apply(message)) {
                 this.emit('change', this.model);
             }
@@ -553,6 +666,16 @@ class HubLive extends EventEmitter {
             return this.retry();
         });
         ws.on('error', () => {});
+    }
+
+    //  Moving (hub H23): go by an exit, or approach something; false if the
+    //  stream isn't open
+    send(kind, fields) {
+        if (!this.ws || WebSocket.OPEN !== this.ws.readyState || !this.model.base) {
+            return false;
+        }
+        this.ws.send(JSON.stringify({ $type: `${this.model.base}.${kind}`, ...fields }));
+        return true;
     }
 }
 
@@ -613,6 +736,10 @@ class HubChat extends EventEmitter {
         this.lookup = null;
         this.peopleTimer = null;
         this.joined = false;
+        //  the room of the place the member stands in (hub H23), which the
+        //  hub moves them between, and the channels they joined
+        this.place = null;
+        this.channels = new Set();
     }
 
     start() {
@@ -740,6 +867,8 @@ class HubChat extends EventEmitter {
                 return;
             }
             this.ws = null;
+            this.place = null;
+            this.channels.clear();
             clearInterval(this.peopleTimer);
             this.emit('people', []);
             return this.retry();
@@ -748,7 +877,18 @@ class HubChat extends EventEmitter {
     }
 
     sameRoom(name) {
-        return String(name || '').toLowerCase() === this.ticket.room.toLowerCase();
+        return (
+            String(name || '').toLowerCase() ===
+            String(this.place || this.ticket.room).toLowerCase()
+        );
+    }
+
+    //  one of the hub's global channels
+    isChannel(name) {
+        const want = String(name || '').toLowerCase();
+        return (
+            Array.isArray(this.ticket && this.ticket.channels) ? this.ticket.channels : []
+        ).some(c => String(c).toLowerCase() === want);
     }
 
     onLine(line) {
@@ -787,9 +927,18 @@ class HubChat extends EventEmitter {
                 return this.raw(`NICK ${this.ticket.nick}`);
             case 'JOIN':
                 if (
-                    this.sameRoom(p[0]) &&
-                    m.nick.toLowerCase() === this.ticket.nick.toLowerCase()
+                    m.nick.toLowerCase() === this.ticket.nick.toLowerCase() &&
+                    this.isChannel(p[0])
                 ) {
+                    this.channels.add(String(p[0]).toLowerCase());
+                    this.emit('notice', `You joined ${clean(p[0], 40)}.`);
+                } else if (m.nick.toLowerCase() === this.ticket.nick.toLowerCase()) {
+                    //  the room of the member's place: the hub moves them
+                    const first = !this.place;
+                    this.place = String(p[0] || '').toLowerCase();
+                    if (!first) {
+                        return this.refreshPeople();
+                    }
                     this.attempts = 0;
                     this.joined = true;
                     this.emit('status', 'connected');
@@ -802,23 +951,51 @@ class HubChat extends EventEmitter {
                 }
                 return this.refreshPeople();
             case 'PART':
+                if (
+                    m.nick.toLowerCase() === this.ticket.nick.toLowerCase() &&
+                    this.channels.delete(String(p[0] || '').toLowerCase())
+                ) {
+                    this.emit('notice', `You left ${clean(p[0], 40)}.`);
+                }
+                return this.refreshPeople();
             case 'QUIT':
             case 'KICK':
                 return this.refreshPeople();
-            case 'PRIVMSG':
-                if (this.sameRoom(p[0]) && !last.startsWith('\x01')) {
-                    this.received(m.tags.account || null, last, m.tags.time || null);
+            case 'PRIVMSG': {
+                //  an emote (/me) is shown as one; no other CTCP
+                const action = /^\x01ACTION (.*?)\x01?$/.exec(last);
+                if (last.startsWith('\x01') && !action) {
+                    return;
+                }
+                const text = action ? action[1] : last;
+                const target = String(p[0] || '').toLowerCase();
+                if (this.sameRoom(target)) {
+                    this.received(m.tags.account || null, text, m.tags.time || null, {
+                        action: !!action,
+                    });
+                } else if (this.channels.has(target)) {
+                    this.received(m.tags.account || null, text, m.tags.time || null, {
+                        action: !!action,
+                        channel: target,
+                    });
                 }
                 return;
+            }
         }
     }
 
     //  Each message waits for its sender's name, so they stay in order
-    received(did, text, time) {
+    received(did, text, time, extra = {}) {
         if (did && this.muted.has(did)) {
             return;
         }
-        this.queue.push({ did, text: clean(text, 1000), time });
+        this.queue.push({
+            did,
+            text: clean(text, 1000),
+            time,
+            action: !!extra.action,
+            channel: extra.channel || null,
+        });
         if (did && !this.labels.has(did)) {
             this.lookupSoon();
         }
@@ -840,6 +1017,8 @@ class HubChat extends EventEmitter {
                 text: next.text,
                 time: next.time,
                 own: !!this.ticket && next.did === this.ticket.did,
+                action: next.action,
+                channel: next.channel,
             });
         }
     }
@@ -925,17 +1104,42 @@ class HubChat extends EventEmitter {
             .map(h => ({ id: `person:${h.did}`, label: h.label }));
     }
 
-    //  What the member typed; false if it can't be sent
-    send(text) {
+    //  What the member typed; false if it can't be sent. In their place's
+    //  room, or |room|, a channel they joined; |action|: an emote (/me)
+    send(text, { room = null, action = false } = {}) {
         const line = clean(text, 2000).trim();
         if (!line || !this.joined) {
             return false;
         }
-        if (Buffer.byteLength(line) > exports.MaxChatBytes) {
+        const to = room ? String(room).toLowerCase() : this.place || this.ticket.room;
+        if (room && !this.channels.has(to)) {
+            this.emit(
+                'notice',
+                this.isChannel(to)
+                    ? `Join ${to} first: /join ${to}`
+                    : `There is no channel ${clean(room, 40)}.`
+            );
+            return false;
+        }
+        const said = action ? `\x01ACTION ${line}\x01` : line;
+        if (Buffer.byteLength(said) > exports.MaxChatBytes) {
             this.emit('notice', 'That message is too long.');
             return false;
         }
-        this.raw(`PRIVMSG ${this.ticket.room} :${line}`);
+        this.raw(`PRIVMSG ${to} :${said}`);
+        return true;
+    }
+
+    //  Join or leave one of the hub's channels
+    channel(room, join) {
+        if (!this.joined || !this.isChannel(room)) {
+            this.emit(
+                'notice',
+                `There is no channel ${clean(room, 40)}. /channels lists them.`
+            );
+            return false;
+        }
+        this.raw(`${join ? 'JOIN' : 'PART'} ${String(room).toLowerCase()}`);
         return true;
     }
 }

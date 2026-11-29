@@ -46,6 +46,7 @@ exports.pipeSafe = pipeSafe;
 exports.SpaceModel = SpaceModel;
 exports.renderMap = renderMap;
 exports.gridText = gridText;
+exports.movesText = movesText;
 exports.describeObject = describeObject;
 exports.parseIrc = parseIrc;
 exports.hubCall = hubCall;
@@ -505,6 +506,31 @@ function typeWords(kind, v) {
         }
     }
     return parts;
+}
+
+//
+//  A chess game's moves, numbered from where its record starts (its
+//  "from" position, if not the start): "1. e4 e5 2. Nf3", "12... Nf6"
+//
+function movesText(v) {
+    const moves =
+        'string' === typeof v.history ? v.history.split(' ').filter(Boolean) : [];
+    const from = 'string' === typeof v.from ? v.from.split(' ') : null;
+    let n = from ? Math.max(1, Number(from[5]) || 1) : 1;
+    let blackFirst = !!from && 'b' === from[1];
+    const out = [];
+    for (let i = 0; i < moves.length;) {
+        if (blackFirst) {
+            out.push(`${n}... ${moves[i]}`);
+            i++;
+            blackFirst = false;
+        } else {
+            out.push(`${n}. ${moves[i]}${moves[i + 1] ? ` ${moves[i + 1]}` : ''}`);
+            i += 2;
+        }
+        n++;
+    }
+    return out.join(' ');
 }
 
 //

@@ -536,6 +536,21 @@ describe('The hub space door', () => {
             assert.match(lines[1], /\|12r/);
         });
 
+        it('numbers the moves, from the start or a later position', () => {
+            assert.equal(
+                HubSpace.movesText({ history: 'e4 e5 Nf3 Nc6 Bb5' }),
+                '1. e4 e5 2. Nf3 Nc6 3. Bb5'
+            );
+            assert.equal(
+                HubSpace.movesText({
+                    history: 'Nf6 Bc4',
+                    from: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2',
+                }),
+                '2... Nf6 3. Bc4'
+            );
+            assert.equal(HubSpace.movesText({}), '');
+        });
+
         it('turns it for black, and draws nothing without a position', () => {
             const lines = plain(
                 HubSpace.gridText(

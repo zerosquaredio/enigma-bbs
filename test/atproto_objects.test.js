@@ -506,6 +506,21 @@ describe("AT publishing: the board's programs and live objects", () => {
             );
         });
 
+        it('publishes an object without an interval, and asks for a grid look', async () => {
+            testConfig.atProto.publishing.objects = [
+                berlin({ name: 'chess', interval: 'none', look: 'grid' }),
+            ];
+            await call(Objects.publishObjects);
+            const r = repo[ObjectType].chess.value;
+            assert.equal('interval' in r, false, 'runs only when someone uses it');
+            assert.deepEqual(r.look, { kind: 'grid' });
+            //  published again, unchanged, it isn't written again
+            assert.deepEqual((await call(Objects.publishObjects)).added, []);
+            testConfig.atProto.publishing.objects = [berlin({ look: 'model' })];
+            await call(Objects.publishObjects);
+            assert.deepEqual(repo[ObjectType].berlin.value.look, { kind: 'badge' });
+        });
+
         it("names another account's program by its hash and DID", async () => {
             const hash = 'a'.repeat(64);
             testConfig.atProto.publishing.objects = [

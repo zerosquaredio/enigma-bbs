@@ -56,7 +56,7 @@ const text = (value, max) =>
 
 //
 //  The objects the sysop lists, normalized: { name, title, program: { path }
-//  or { sha256, did }, input, interval }. Calls back with { objects,
+//  or { sha256, did }, input, interval (null for none), look }. Calls back with { objects,
 //  refused: [ { entry, reason } ] }; a program named by its path is read
 //  and hashed here.
 //
@@ -112,10 +112,21 @@ function objects(config, cb) {
             );
             return next(i + 1);
         }
-        //  every ten minutes unless it says; within a minute and a day
-        const interval = _.isInteger(e.interval)
-            ? Math.min(Math.max(e.interval, exports.MinInterval), exports.MaxInterval)
-            : 600;
+        //  every ten minutes unless it says; within a minute and a day; or
+        //  "none", for an object that runs only when someone uses it (the
+        //  hub's build_object_actions.md §2)
+        const interval =
+            'none' === e.interval
+                ? null
+                : _.isInteger(e.interval)
+                  ? Math.min(
+                        Math.max(e.interval, exports.MinInterval),
+                        exports.MaxInterval
+                    )
+                  : 600;
+        //  how it is drawn: a badge, or "grid", a board drawn from its
+        //  values, for a type that has one, as chess (§6.3)
+        const look = 'grid' === e.look ? 'grid' : 'badge';
         const keep = program => {
             seen.add(name);
             out.push({
@@ -124,6 +135,7 @@ function objects(config, cb) {
                 program,
                 input,
                 interval,
+                look,
             });
             return next(i + 1);
         };
@@ -173,8 +185,8 @@ function buildObject(o, did, config = Config(), now = new Date()) {
             uri: `at://${o.program.did || did}/${assetTypes(prefix).item}/${sha256}`,
         },
         input: o.input,
-        interval: o.interval,
-        look: { kind: 'badge' },
+        ...(null === o.interval ? {} : { interval: o.interval }),
+        look: { kind: o.look || 'badge' },
         createdAt: now.toISOString(),
     };
 }

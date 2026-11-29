@@ -415,6 +415,10 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             if (!found) {
                 return this.addLine(`|08Nobody here called |07${safe(rest, 40)}|08.`);
             }
+            const object = model.state.entities.get(found);
+            if (object && 'object' === object.type) {
+                return this.lookAt(object);
+            }
             const s = model.standing(found);
             return this.addLine(
                 `|07${safe(model.nameOf(found), 60)}|08${s && s.near ? `, by ${safe(model.nameOf(s.near), 60)}` : found.startsWith('person:') ? ', at the entrance' : ''}.`
@@ -451,6 +455,26 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             this.addLine(
                 `|08Boards: |07${boards.map(b => safe(b.title || b.name, 40)).join('|08, |07')}`
             );
+        }
+    }
+
+    //  A live object looked at: its values in words, and a chessboard's
+    //  board, black at the foot for someone seated at black alone
+    lookAt(o) {
+        const model = this.live.model;
+        const safe = (t, n) => HubSpace.pipeSafe(String(t || ''), n);
+        this.addLine(
+            `|07${safe(o.title, 60)}|08: ${safe(HubSpace.describeObject(o), 300)}`
+        );
+        const v = o.values || {};
+        const me = model.nameOf(model.you).replace(/^@/, '');
+        const seat = s => ('string' === typeof s ? s.replace(/^@/, '') : '');
+        const board = HubSpace.gridText(o, {
+            turned: !!me && seat(v.black) === me && seat(v.white) !== me,
+        });
+        (board || []).forEach(line => this.addLine(line));
+        if ((o.actions || []).length) {
+            this.addLine(`|07/use ${safe(o.title, 40)} |08lists what it does.`);
         }
     }
 

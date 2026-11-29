@@ -45,6 +45,8 @@ exports.clean = clean;
 exports.pipeSafe = pipeSafe;
 exports.SpaceModel = SpaceModel;
 exports.renderMap = renderMap;
+exports.gridText = gridText;
+exports.describeObject = describeObject;
 exports.parseIrc = parseIrc;
 exports.hubCall = hubCall;
 exports.findPerson = findPerson;
@@ -489,8 +491,8 @@ function typeWords(kind, v) {
             parts.push(said);
         }
     } else if ('chess' === kind) {
-        //  the players and the moves; how it stands is its status's
-        //  (the board as text comes with the grid look: build_object_actions.md §6)
+        //  the players and the moves; how it stands is its status's, and
+        //  the board is gridText's
         if (v.white || v.black) {
             parts.push(
                 `${text(v.white, 60) || 'no one'} (white) against ${
@@ -503,6 +505,53 @@ function typeWords(kind, v) {
         }
     }
     return parts;
+}
+
+//
+//  A chess object's board as lines of pipe-coded text (the hub's
+//  build_object_actions.md §7.3), ranks and files labelled, white's pieces
+//  as capitals, the last move's squares marked; black at the foot when
+//  |turned|. Null if its values hold no position
+//
+const FenRe = /^([pnbrqkPNBRQK1-8]{1,8}\/){7}[pnbrqkPNBRQK1-8]{1,8} [wb] /;
+function gridText(o, { turned = false } = {}) {
+    const v = o && o.values && 'object' === typeof o.values ? o.values : {};
+    if ('chess' !== o.kind || 'string' !== typeof v.board || !FenRe.test(v.board)) {
+        return null;
+    }
+    const rows = v.board
+        .split(' ')[0]
+        .split('/')
+        .map(rank =>
+            [...rank].flatMap(c => (/\d/.test(c) ? Array(Number(c)).fill('') : [c]))
+        );
+    if (rows.some(r => 8 !== r.length)) {
+        return null;
+    }
+    const files = 'abcdefgh';
+    const m = /^([a-h][1-8])([a-h][1-8])/.exec(
+        'string' === typeof v.lastMove ? v.lastMove : ''
+    );
+    const marked = m ? [m[1], m[2]] : [];
+    const ranks = turned ? [0, 1, 2, 3, 4, 5, 6, 7].reverse() : [0, 1, 2, 3, 4, 5, 6, 7];
+    const order = turned ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+    const head = `|08  ${order.map(f => files[f]).join(' ')}`;
+    const lines = ranks.map(r => {
+        const squares = order.map(f => {
+            const c = rows[r][f];
+            const name = `${files[f]}${8 - r}`;
+            const color = marked.includes(name)
+                ? '|14'
+                : !c
+                  ? '|08'
+                  : c === c.toUpperCase()
+                    ? '|15'
+                    : '|12';
+            return `${color}${c || '.'}`;
+        });
+        return `|08${8 - r} ${squares.join(' ')}`;
+    });
+    return [head, ...lines];
 }
 
 //  A live object's values in words: each of its types, the first first

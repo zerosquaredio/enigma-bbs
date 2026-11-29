@@ -507,6 +507,63 @@ describe('The hub space door', () => {
         });
     });
 
+    describe("a chessboard's board, as text", () => {
+        const chess = (values, kind = 'chess') => ({ kind, values });
+        const plain = lines => lines.map(l => l.replace(/\|\d\d/g, ''));
+
+        it('draws the position, ranks and files labelled, white in capitals', () => {
+            const lines = HubSpace.gridText(
+                chess({
+                    board: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2',
+                    lastMove: 'e7e5',
+                })
+            );
+            assert.deepEqual(plain(lines), [
+                '  a b c d e f g h',
+                '8 r n b q k b n r',
+                '7 p p p p . p p p',
+                '6 . . . . . . . .',
+                '5 . . . . p . . .',
+                '4 . . . . P . . .',
+                '3 . . . . . . . .',
+                '2 P P P P . P P P',
+                '1 R N B Q K B N R',
+            ]);
+            //  the last move's squares marked, white's and black's pieces apart
+            assert.match(lines[2], /\|14\. /, 'e7');
+            assert.match(lines[4], /\|14p/, 'e5');
+            assert.match(lines[5], /\|15P/);
+            assert.match(lines[1], /\|12r/);
+        });
+
+        it('turns it for black, and draws nothing without a position', () => {
+            const lines = plain(
+                HubSpace.gridText(
+                    chess({
+                        board: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+                    }),
+                    { turned: true }
+                )
+            );
+            assert.equal(lines[0], '  h g f e d c b a');
+            assert.equal(lines[1], '1 R N B K Q B N R');
+            assert.equal(lines[8], '8 r n b k q b n r');
+            assert.equal(HubSpace.gridText(chess({ board: 'nonsense' })), null);
+            assert.equal(HubSpace.gridText(chess({})), null);
+            assert.equal(
+                HubSpace.gridText(
+                    chess(
+                        {
+                            board: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1',
+                        },
+                        'counter'
+                    )
+                ),
+                null
+            );
+        });
+    });
+
     describe('connections', () => {
         let server;
         let wss;

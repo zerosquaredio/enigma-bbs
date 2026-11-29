@@ -755,6 +755,14 @@ class HubLive extends EventEmitter {
                 ) {
                     return this.emit('notice', clean(message.text, 300));
                 }
+                //  something done to a live object in the member's place,
+                //  as it says it (the hub's build_object_actions.md §4)
+                if (
+                    message.$type.endsWith('.acted') &&
+                    'string' === typeof message.text
+                ) {
+                    return this.emit('acted', clean(message.text, 300));
+                }
                 if (message.$type.endsWith('.moved') && this.model.ready) {
                     return this.emit('moved', message);
                 }

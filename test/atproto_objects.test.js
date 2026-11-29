@@ -336,6 +336,7 @@ describe("AT publishing: the board's programs and live objects", () => {
                     label: 'Add one',
                     who: 'near',
                     args: { amount: { kind: 'number', min: -100, max: 100 } },
+                    say: '{by} adds {amount} to {object}',
                 },
                 { name: 'reset', label: 'Reset', who: 'near', confirm: 'Back to 0?' },
             ];
@@ -368,6 +369,7 @@ describe("AT publishing: the board's programs and live objects", () => {
                     },
                 ],
                 [{ name: 'add', who: 'near', args: { n: { kind: 'picture' } } }],
+                [{ name: 'add', who: 'near', say: '{by} adds {amount}' }],
                 Array.from({ length: 17 }, (_, i) => ({ name: `a${i}`, who: 'near' })),
             ]) {
                 testConfig.atProto.publishing.assets = [

@@ -265,7 +265,7 @@ function listed(config) {
 }
 
 //  A program's actions (the hub's build_object_actions.md §2): what people
-//  may do with its objects, each { name, label, args, who, confirm }, or
+//  may do with its objects, each { name, label, args, who, confirm, say }, or
 //  why not. The hub checks them again, and what each request carries
 const ActionNameRe = /^[a-z][a-z0-9-]{0,23}$/;
 const ArgNameRe = /^[a-zA-Z][a-zA-Z0-9]{0,23}$/;
@@ -320,6 +320,14 @@ function programActions(actions) {
                 return `the "${String(name).slice(0, 24)}" of action "${a.name}" is a "number" (with "min" and "max"), "text" (with a "maxLength" up to 200), "choice" (with "of": words) or "boolean"`;
             }
         }
+        //  its line, said when it's done, names only who did it, the object
+        //  and its own arguments: "{by} moves {move}"
+        const unknown = [...String(text(a.say, 120) || '').matchAll(/\{([^{}]*)\}/g)]
+            .map(m => m[1])
+            .find(w => 'by' !== w && 'object' !== w && !_.has(args, w));
+        if (undefined !== unknown) {
+            return `the "say" of action "${a.name}" names {by}, {object} or its own arguments, not {${String(unknown).slice(0, 24)}}`;
+        }
         out.push(
             _.pickBy(
                 {
@@ -328,6 +336,7 @@ function programActions(actions) {
                     args: Object.keys(args).length ? args : undefined,
                     who: a.who,
                     confirm: text(a.confirm, 80),
+                    say: text(a.say, 120),
                 },
                 v => undefined !== v && '' !== v
             )

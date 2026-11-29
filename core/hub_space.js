@@ -149,6 +149,7 @@ exports.getModule = class HubSpaceModule extends MenuModule {
         this.live.on('notice', text =>
             this.addLine(`|08${HubSpace.pipeSafe(text, 300)}`)
         );
+        this.live.on('acted', text => this.addLine(`|03${HubSpace.pipeSafe(text, 300)}`));
         this.live.on('moved', m => this.moved(m));
         this.live.on('status', text =>
             this.setStatus('live', 'live' === text ? '' : text)

@@ -488,6 +488,19 @@ function typeWords(kind, v) {
             }
             parts.push(said);
         }
+    } else if ('chess' === kind) {
+        //  the players and the moves; how it stands is its status's
+        //  (the board as text comes with the grid look: build_object_actions.md §6)
+        if (v.white || v.black) {
+            parts.push(
+                `${text(v.white, 60) || 'no one'} (white) against ${
+                    text(v.black, 60) || 'no one'
+                } (black)`
+            );
+        }
+        if (Number.isFinite(v.moves) && v.moves > 0) {
+            parts.push(`${num(v.moves)} ${1 === v.moves ? 'move' : 'moves'} made`);
+        }
     }
     return parts;
 }

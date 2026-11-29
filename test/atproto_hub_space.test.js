@@ -290,6 +290,17 @@ describe('The hub space door', () => {
                     entities: [
                         ...base.entities,
                         object('Online', 'counter', { value: 1234, unit: 'players' }),
+                        object(
+                            'Board',
+                            'chess',
+                            { state: 'playing', turn: 'white', white: '@ana', moves: 12 },
+                            {
+                                kinds: ['chess', 'status'],
+                                more: {
+                                    status: { text: 'White to move', state: 'neutral' },
+                                },
+                            }
+                        ),
                         object('Server', 'status', { text: 'Up', state: 'good' }),
                         object('Load', 'gauge', { value: 3, max: 8, unit: 'jobs' }),
                         object('Coin', 'price', {
@@ -314,7 +325,8 @@ describe('The hub space door', () => {
                 '\n'
             );
             const at = lines.findIndex(l => /Cool BBS/.test(l));
-            assert.deepEqual(lines.slice(at + 1, at + 6), [
+            assert.deepEqual(lines.slice(at + 1, at + 7), [
+                '  |03Board: @ana (white) against no one (black), 12 moves made, White to move',
                 '  |03Coin: 61,200.5 USD, down 2% over 24h',
                 '  |03Load: 3 jobs of 0 to 8',
                 '  |03Online: 1,234 players',

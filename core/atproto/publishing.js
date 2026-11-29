@@ -60,12 +60,14 @@ exports.publishContent = publishContent;
 exports.StatusStates = ['up', 'maintenance', 'degraded', 'down'];
 //  Content ratings (hub spec §5.4), and the AT self-labels each carries, so
 //  ordinary AT apps and moderation services see it too (a first draft of
-//  the mapping, from the hub spec)
+//  the mapping, from the hub spec). An adult listing also asks apps not to
+//  show it to people who aren't signed in (`!no-unauthenticated`; AT
+//  Protocol review §4.2)
 exports.Ratings = ['general', 'mature', 'adult'];
 exports.RatingLabels = {
     general: [],
     mature: ['graphic-media', 'nudity'],
-    adult: ['sexual', 'porn'],
+    adult: ['sexual', 'porn', '!no-unauthenticated'],
 };
 exports.MaxPostLength = 300;
 

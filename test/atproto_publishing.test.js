@@ -156,7 +156,7 @@ describe('AT publishing (the board account)', () => {
             record = Publishing.buildListing();
             assert.deepEqual(
                 record.labels.values.map(v => v.val),
-                ['sexual', 'porn']
+                ['sexual', 'porn', '!no-unauthenticated']
             );
         });
 

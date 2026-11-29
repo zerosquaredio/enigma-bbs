@@ -34,6 +34,9 @@ exports.moduleInfo = {
 //  Places (hub H23, F24): the hub's world as a MUD. What you say is heard in
 //  the place you stand in; /look, /go (or an exit's name, as /north),
 //  /approach, /who, /channels, /join, /leave, /me, and #channel text.
+//  /use lists the live objects here to use, /use NAME what one does, and
+//  /use NAME ACTION [arg=value ...] does it (the hub's
+//  build_object_actions.md): the hub checks who may, the object decides.
 //
 
 const FormIds = {
@@ -232,6 +235,8 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             case '/approach':
             case '/near':
                 return this.approach(rest);
+            case '/use':
+                return this.use(rest);
             case '/me':
                 return this.chat
                     ? this.chat.send(rest, { action: true })
@@ -265,6 +270,7 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             '|07/go |08exit          go out by an exit (or just |07/north|08, ...)',
             '|07/approach |08name    walk up to someone or something here',
             '|07/who               |08who is where',
+            '|07/use |08[name action] use something here: |07/use |08lists them',
             '|07/me |08waves         an emote',
             '|07/channels          |08the hub-wide channels; |07/join |08or |07/leave |08one',
             '|07#channel |08text     talk on a channel you joined',
@@ -298,6 +304,90 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             );
         }
         this.move('approach', { near: found });
+    }
+
+    //  Using a live object (the hub's build_object_actions.md §4): its name
+    //  is the start of its title, of one word or several; an action that
+    //  asks first is done by saying it again
+    use(rest) {
+        const model = this.live && this.live.model;
+        if (!model) {
+            return this.addLine('|08Not connected to the hub just now; try again.');
+        }
+        const safe = (t, n) => HubSpace.pipeSafe(String(t || ''), n);
+        const zone = model.myZone();
+        const all = [...model.state.entities.values()].filter(
+            e => 'object' === e.type && (e.actions || []).length
+        );
+        const words = rest.split(/\s+/).filter(Boolean);
+        if (!words.length) {
+            const here = all.filter(e => !zone || e.zone === zone.id);
+            return this.addLine(
+                here.length
+                    ? `|08To use: ${here.map(e => `|07${safe(e.title, 40)}`).join('|08, ')}|08. |07/use |08name lists what each does.`
+                    : '|08Nothing here to use.'
+            );
+        }
+        let found = null;
+        let after = [];
+        for (let n = words.length; n > 0 && !found; n--) {
+            const want = words.slice(0, n).join(' ').toLowerCase();
+            found = all.find(e => String(e.title).toLowerCase().startsWith(want)) || null;
+            after = words.slice(n);
+        }
+        if (!found) {
+            return this.addLine(`|08Nothing to use called |07${safe(rest, 40)}|08.`);
+        }
+        const Who = {
+            anyone: 'anyone',
+            here: 'anyone here',
+            near: 'anyone near it',
+            owner: 'its owner',
+        };
+        if (!after.length) {
+            this.addLine(`|07${safe(found.title, 60)}|08:`);
+            return found.actions.forEach(a => {
+                const args = Object.keys(a.args || {});
+                this.addLine(
+                    `|07  ${safe(a.name, 24)}${args.length ? `|08 ${args.map(k => `${safe(k, 24)}=...`).join(' ')}` : ''}|08  ${safe(a.label, 40)}, for ${Who[a.who] || 'someone'}`
+                );
+            });
+        }
+        const action = found.actions.find(a => a.name === after[0].toLowerCase());
+        if (!action) {
+            return this.addLine(
+                `|07${safe(found.title, 60)} |08can't do |07${safe(after[0], 24)}|08.`
+            );
+        }
+        const names = Object.keys(action.args || {});
+        const args = {};
+        for (let i = 1; i < after.length; i++) {
+            const eq = after[i].indexOf('=');
+            if (eq > 0) {
+                args[after[i].slice(0, eq)] = after[i].slice(eq + 1);
+            } else if (1 === names.length) {
+                args[names[0]] = after.slice(i).join(' ');
+                break;
+            } else {
+                return this.addLine(
+                    `|08Say which: ${names.map(k => `|07${safe(k, 24)}=...`).join(' ')}|08.`
+                );
+            }
+        }
+        const said = `${found.id} ${JSON.stringify([action.name, args])}`;
+        if (
+            action.confirm &&
+            (!this.asked ||
+                this.asked.said !== said ||
+                Date.now() - this.asked.at > 30000)
+        ) {
+            this.asked = { said, at: Date.now() };
+            return this.addLine(
+                `|07${safe(action.confirm, 80)} |08Say it again to do it.`
+            );
+        }
+        this.asked = null;
+        this.move('use', { object: found.id, action: action.name, args });
     }
 
     //  When the member's place changes (they arrive, or go), say where

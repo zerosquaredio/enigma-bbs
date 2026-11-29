@@ -264,9 +264,81 @@ function listed(config) {
     return { pieces: out, refused, modelsRefused };
 }
 
-//  A program's manifest, checked: { fetch, values, moreValues, credit }, or
-//  why not. moreValues: up to three other shared types it sets, each under
-//  its type's name (the hub's build_value_types.md §2.2)
+//  A program's actions (the hub's build_object_actions.md §2): what people
+//  may do with its objects, each { name, label, args, who, confirm }, or
+//  why not. The hub checks them again, and what each request carries
+const ActionNameRe = /^[a-z][a-z0-9-]{0,23}$/;
+const ArgNameRe = /^[a-zA-Z][a-zA-Z0-9]{0,23}$/;
+const ChoiceRe = /^[a-z0-9][a-z0-9-]{0,23}$/;
+const Whos = ['anyone', 'here', 'near', 'owner'];
+function programActions(actions) {
+    const why =
+        'its manifest\'s "actions" are at most 16, each { "name": "add", "label": "Add one", "who": "near", "args": { "amount": { "kind": "number", "min": -100, "max": 100 } } }';
+    if (undefined === actions) {
+        return [];
+    }
+    if (!Array.isArray(actions) || actions.length > 16) {
+        return why;
+    }
+    const out = [];
+    for (const a of actions) {
+        if (
+            !_.isPlainObject(a) ||
+            !_.isString(a.name) ||
+            !ActionNameRe.test(a.name) ||
+            out.some(o => o.name === a.name) ||
+            !Whos.includes(a.who)
+        ) {
+            return `${why}; a name is lower case, and "who" is anyone, here, near or owner`;
+        }
+        const args = undefined === a.args ? {} : a.args;
+        if (!_.isPlainObject(args) || Object.keys(args).length > 8) {
+            return `${why}; at most 8 arguments`;
+        }
+        for (const [name, spec] of Object.entries(args)) {
+            const ok =
+                ArgNameRe.test(name) &&
+                _.isPlainObject(spec) &&
+                (('number' === spec.kind &&
+                    Number.isFinite(spec.min) &&
+                    Number.isFinite(spec.max) &&
+                    spec.min <= spec.max &&
+                    Math.abs(spec.min) <= 1e15 &&
+                    Math.abs(spec.max) <= 1e15) ||
+                    ('text' === spec.kind &&
+                        Number.isInteger(spec.maxLength) &&
+                        spec.maxLength >= 1 &&
+                        spec.maxLength <= 200) ||
+                    ('choice' === spec.kind &&
+                        Array.isArray(spec.of) &&
+                        spec.of.length >= 1 &&
+                        spec.of.length <= 16 &&
+                        spec.of.every(w => _.isString(w) && ChoiceRe.test(w)) &&
+                        _.uniq(spec.of).length === spec.of.length) ||
+                    'boolean' === spec.kind);
+            if (!ok) {
+                return `the "${String(name).slice(0, 24)}" of action "${a.name}" is a "number" (with "min" and "max"), "text" (with a "maxLength" up to 200), "choice" (with "of": words) or "boolean"`;
+            }
+        }
+        out.push(
+            _.pickBy(
+                {
+                    name: a.name,
+                    label: text(a.label, 40),
+                    args: Object.keys(args).length ? args : undefined,
+                    who: a.who,
+                    confirm: text(a.confirm, 80),
+                },
+                v => undefined !== v && '' !== v
+            )
+        );
+    }
+    return out;
+}
+
+//  A program's manifest, checked: { fetch, values, moreValues, credit,
+//  actions }, or why not. moreValues: up to three other shared types it
+//  sets, each under its type's name (the hub's build_value_types.md §2.2)
 //  |names|: its source's file names, one of which a build starts from
 function programManifest(m, names = []) {
     if (!_.isPlainObject(m)) {
@@ -305,11 +377,16 @@ function programManifest(m, names = []) {
     if (_.isString(build)) {
         return build;
     }
+    const actions = programActions(m.actions);
+    if (_.isString(actions)) {
+        return actions;
+    }
     return {
         fetch: _.uniq(fetch.map(h => h.toLowerCase())),
         values,
         ...(more.length ? { moreValues: more } : {}),
         ...(credit.length ? { credit } : {}),
+        ...(actions.length ? { actions } : {}),
         ...(build ? { build } : {}),
     };
 }

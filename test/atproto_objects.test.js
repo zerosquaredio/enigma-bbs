@@ -329,6 +329,59 @@ describe("AT publishing: the board's programs and live objects", () => {
             }
         });
 
+        it('publishes what people may do with its objects, and refuses actions the hub would not take', async () => {
+            const actions = [
+                {
+                    name: 'add',
+                    label: 'Add one',
+                    who: 'near',
+                    args: { amount: { kind: 'number', min: -100, max: 100 } },
+                },
+                { name: 'reset', label: 'Reset', who: 'near', confirm: 'Back to 0?' },
+            ];
+            testConfig.atProto.publishing.assets = [
+                program({ manifest: { ...Manifest, actions } }),
+            ];
+            await call(Assets.publishAssets);
+            assert.deepEqual(repo[Item][sha(Module)].value.manifest.actions, actions);
+            for (const bad of [
+                'add',
+                [{ name: 'Add', who: 'near' }],
+                [{ name: 'add', who: 'everyone' }],
+                [
+                    { name: 'add', who: 'near' },
+                    { name: 'add', who: 'here' },
+                ],
+                [
+                    {
+                        name: 'add',
+                        who: 'near',
+                        args: { n: { kind: 'number', min: 2, max: 1 } },
+                    },
+                ],
+                [{ name: 'add', who: 'near', args: { n: { kind: 'text' } } }],
+                [
+                    {
+                        name: 'add',
+                        who: 'near',
+                        args: { n: { kind: 'choice', of: ['Red'] } },
+                    },
+                ],
+                [{ name: 'add', who: 'near', args: { n: { kind: 'picture' } } }],
+                Array.from({ length: 17 }, (_, i) => ({ name: `a${i}`, who: 'near' })),
+            ]) {
+                testConfig.atProto.publishing.assets = [
+                    program({ manifest: { ...Manifest, actions: bad } }),
+                ];
+                const result = await call(Assets.publishAssets);
+                assert.match(
+                    result.refused.map(r => r.reason).join(' | '),
+                    /"actions"|of action "add"/,
+                    JSON.stringify(bad)
+                );
+            }
+        });
+
         it('lets nobody copy a program whose licence is not an open one', async () => {
             testConfig.atProto.publishing.assets = [
                 program({ licence: { id: 'custom', text: 'Ask first' } }),

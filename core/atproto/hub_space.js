@@ -646,10 +646,20 @@ function boardTypeWords(t, v) {
 function describeObject(o) {
     const obj = v => (v && 'object' === typeof v && !Array.isArray(v) ? v : {});
     const kinds = Array.isArray(o.kinds) && o.kinds.length ? o.kinds : [o.kind];
+    //  the board's own types, the first and others by address; a shared
+    //  type one shows as is said in its own words already
+    const others = obj(o.boardTypes);
+    const said = [obj(o.boardType), ...Object.values(others).map(obj)]
+        .map(t => t.showsAs)
+        .filter(Boolean);
     const parts = kinds.flatMap((kind, i) =>
         0 === i && o.boardType && 'object' === typeof o.boardType
             ? boardTypeWords(o.boardType, obj(o.values))
-            : typeWords(kind, 0 === i ? obj(o.values) : obj(obj(o.more)[kind]))
+            : 0 !== i && others[kind]
+              ? boardTypeWords(obj(others[kind]), obj(obj(o.more)[kind]))
+              : 0 !== i && said.includes(kind)
+                ? []
+                : typeWords(kind, 0 === i ? obj(o.values) : obj(obj(o.more)[kind]))
     );
     return parts.length ? parts.join(', ') : 'no reading yet';
 }

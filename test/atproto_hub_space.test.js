@@ -561,6 +561,25 @@ describe('The hub space door', () => {
                 'Fish caught 1,234 fish, Caught by Ana, Biting yes, When 2026-11-29 11:05 UTC'
             );
             assert.equal(HubSpace.describeObject({ ...o, values: {} }), 'no reading yet');
+            //  the counter it shows as isn't said again; another board type
+            //  is said by its labels
+            const log = 'at://did:plc:cool/nexus.cyberspace.dev.asset.item/def';
+            assert.equal(
+                HubSpace.describeObject({
+                    ...o,
+                    values: { caught: 3 },
+                    kinds: [o.kind, log, 'counter'],
+                    more: {
+                        counter: { value: 3, unit: 'fish' },
+                        [log]: { note: 'Cold' },
+                    },
+                    boardType: { ...o.boardType, showsAs: 'counter' },
+                    boardTypes: {
+                        [log]: { name: 'Log', fields: [{ name: 'note', label: 'Note' }] },
+                    },
+                }),
+                'Fish caught 3 fish, Note Cold'
+            );
         });
 
         it('says its clocks, the running one counted down', () => {

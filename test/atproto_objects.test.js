@@ -581,6 +581,82 @@ describe("AT publishing: the board's programs and live objects", () => {
             );
         });
 
+        it("publishes the board's own types among a program's other types, as their addresses", async () => {
+            const log = Buffer.from(
+                JSON.stringify({
+                    version: 1,
+                    category: 'game',
+                    fields: [{ name: 'note', kind: 'text', maxLength: 40 }],
+                })
+            );
+            testConfig.atProto.publishing.assets = [
+                type(),
+                type({ type: write('log.type.json', log), name: 'Log' }),
+                program({
+                    manifest: {
+                        fetch: [],
+                        values: { type: write('log.type.json', log) },
+                        moreValues: [
+                            { type: write('fishing.type.json', typeBody()) },
+                            'status',
+                        ],
+                    },
+                }),
+            ];
+            const result = await call(Assets.publishAssets);
+            assert.deepEqual(result.refused, []);
+            const m = repo[Item][sha(Module)].value.manifest;
+            assert.equal(m.values, `at://did:plc:board/${Item}/${sha(log)}`);
+            assert.deepEqual(m.moreValues, [
+                `at://did:plc:board/${Item}/${sha(typeBody())}`,
+                'status',
+            ]);
+        });
+
+        it("refuses a type whose showsAs is not one, and a type named twice among a program's", async () => {
+            testConfig.atProto.publishing.assets = [
+                type(
+                    {},
+                    typeBody({
+                        ...Pond,
+                        showsAs: { type: 'counter', fields: { value: 'bait' } },
+                    })
+                ),
+            ];
+            assert.match(
+                (await call(Assets.publishAssets)).refused[0].reason,
+                /"showsAs"/
+            );
+            const path = write('fishing.type.json', typeBody());
+            testConfig.atProto.publishing.assets = [
+                program({
+                    manifest: {
+                        fetch: [],
+                        values: 'counter',
+                        moreValues: [{ type: path }, { type: path }],
+                    },
+                }),
+            ];
+            assert.match(
+                (await call(Assets.publishAssets)).refused[0].reason,
+                /each once/
+            );
+            //  and a showsAs that is one is published
+            testConfig.atProto.publishing.assets = [
+                type(
+                    {},
+                    typeBody({
+                        ...Pond,
+                        showsAs: {
+                            type: 'counter',
+                            fields: { value: 'caught', unit: { is: 'fish' } },
+                        },
+                    })
+                ),
+            ];
+            assert.equal((await call(Assets.publishAssets)).added.length, 1);
+        });
+
         it("holds back deleting a published type while a listed one can't be read", async () => {
             testConfig.atProto.publishing.assets = [type()];
             await call(Assets.publishAssets);

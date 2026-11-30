@@ -406,14 +406,28 @@ function programManifest(m, names = []) {
     if (!values) {
         return 'its manifest names the "values" it sets: a shared type ("weather", say), or a type of the board\'s own, { "type": its file }';
     }
-    const more = undefined === m.moreValues ? [] : m.moreValues;
+    //  each a shared type's name, or the board's own type by its file (or
+    //  its address), as "values" is
+    const given = undefined === m.moreValues ? [] : m.moreValues;
+    const more = Array.isArray(given)
+        ? given.map(t =>
+              _.isPlainObject(t) && text(t.type, 1024)
+                  ? { type: text(t.type, 1024) }
+                  : _.isString(t) && TypeAddressRe.test(t)
+                    ? t
+                    : text(t, 32) === t
+                      ? t
+                      : null
+          )
+        : null;
+    const key = t => (_.isPlainObject(t) ? `type:${t.type}` : t);
     if (
-        !Array.isArray(more) ||
+        !more ||
         more.length > 3 ||
-        more.some(t => !text(t, 32) || t !== text(t, 32) || t === values) ||
-        _.uniq(more).length !== more.length
+        more.some(t => !t || _.isEqual(t, values)) ||
+        _.uniq(more.map(key)).length !== more.length
     ) {
-        return 'the "moreValues" in its manifest lists at most 3 other shared types, each once: [ "counter" ]';
+        return 'the "moreValues" in its manifest lists at most 3 other types, each once: shared ones by name, [ "counter" ], or the board\'s own by file, { "type": path }';
     }
     const credit = [];
     for (const c of _.castArray(m.credit || []).slice(0, 3)) {
@@ -486,6 +500,21 @@ function typeProblem(body) {
         if (!TypeKinds.includes(f.kind)) {
             return `the type's field ${f.name} has a "kind": ${TypeKinds.join(', ')}`;
         }
+    }
+    //  what it also shows as: a shared type, and its fields from these
+    if (
+        undefined !== v.showsAs &&
+        (!_.isPlainObject(v.showsAs) ||
+            !_.isString(v.showsAs.type) ||
+            !_.isPlainObject(v.showsAs.fields) ||
+            _.isEmpty(v.showsAs.fields) ||
+            _.some(
+                v.showsAs.fields,
+                f =>
+                    !(_.isString(f) ? names.includes(f) : _.isPlainObject(f) && 'is' in f)
+            ))
+    ) {
+        return 'the type\'s "showsAs" is { "type": a shared type, "fields": { its field: one of these fields\' names, or { "is": a value } } }';
     }
     return null;
 }
@@ -790,22 +819,36 @@ function findFiles(piece, config, cb) {
                                 reason: `the program's source is ${megabytes(total)} together, over the limit of ${megabytes(exports.SourceMaxBytes)}`,
                             });
                         }
-                        //  the board's own type its manifest names by file
-                        const own = _.get(piece, 'manifest.values.type');
-                        if (!own) {
-                            return cb({ piece, file: program, sources });
-                        }
-                        return typeFile(own, (problem, type) =>
-                            problem
-                                ? cb(
-                                      problem.missing
-                                          ? problem
-                                          : {
-                                                reason: `the type its manifest names: ${problem.reason}`,
-                                            }
-                                  )
-                                : cb({ piece, file: program, sources, type })
+                        //  the board's own types its manifest names by file:
+                        //  its values', and its other types'
+                        const own = _.uniq(
+                            [
+                                _.get(piece, 'manifest.values'),
+                                ..._.get(piece, 'manifest.moreValues', []),
+                            ]
+                                .filter(_.isPlainObject)
+                                .map(t => t.type)
                         );
+                        const typeFiles = {};
+                        const nextType = j => {
+                            if (j >= own.length) {
+                                return cb({ piece, file: program, sources, typeFiles });
+                            }
+                            return typeFile(own[j], (problem, type) => {
+                                if (problem) {
+                                    return cb(
+                                        problem.missing
+                                            ? problem
+                                            : {
+                                                  reason: `the type its manifest names: ${problem.reason}`,
+                                              }
+                                    );
+                                }
+                                typeFiles[own[j]] = type;
+                                return nextType(j + 1);
+                            });
+                        };
+                        return nextType(0);
                     }
                     return readFile(
                         piece.sources[i],
@@ -1058,12 +1101,20 @@ function publishAssets(cb) {
                 }
                 //  a manifest naming the board's own type by its file is
                 //  published naming its address: this account's, by hash
-                if (found.type) {
+                if (found.typeFiles && !_.isEmpty(found.typeFiles)) {
+                    const address = t =>
+                        _.isPlainObject(t)
+                            ? `at://${account.did}/${types.item}/${found.typeFiles[t.type].sha256}`
+                            : t;
+                    const manifest = found.piece.manifest;
                     found.piece = {
                         ...found.piece,
                         manifest: {
-                            ...found.piece.manifest,
-                            values: `at://${account.did}/${types.item}/${found.type.sha256}`,
+                            ...manifest,
+                            values: address(manifest.values),
+                            ...(manifest.moreValues
+                                ? { moreValues: manifest.moreValues.map(address) }
+                                : {}),
                         },
                     };
                 }

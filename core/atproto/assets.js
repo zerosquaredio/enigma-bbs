@@ -260,7 +260,13 @@ function listed(config) {
         const rating = piece.rating || 'general';
         out.push({
             ...(isType
-                ? { type: piece.type.trim() }
+                ? {
+                      type: piece.type.trim(),
+                      //  the version it follows: that version's file
+                      ...(text(piece.follows, 1024)
+                          ? { follows: text(piece.follows, 1024) }
+                          : {}),
+                  }
                 : isProgram
                   ? {
                         program: piece.program.trim(),
@@ -604,6 +610,7 @@ function buildTypeItem(piece, file, blob, config = Config(), now = new Date()) {
     const open = OpenLicences.includes(piece.licence.id);
     return {
         ...record,
+        ...(piece.source ? { source: piece.source } : {}),
         kind: 'type',
         permissions: {
             use: 'anyone',
@@ -788,7 +795,33 @@ function findFiles(piece, config, cb) {
             'the most a type may be'
         );
     if (piece.type) {
-        return typeFile(piece.type, (problem, file) => cb(problem || { piece, file }));
+        return typeFile(piece.type, (problem, file) => {
+            if (problem || !piece.follows) {
+                return cb(problem || { piece, file });
+            }
+            //  the version it follows, by its file's hash
+            return readFile(
+                piece.follows,
+                'type',
+                JsonMediaType,
+                exports.TypeMaxBytes,
+                (problem, before) =>
+                    problem
+                        ? cb(
+                              problem.missing
+                                  ? problem
+                                  : {
+                                        reason: `the version it follows: ${problem.reason}`,
+                                    }
+                          )
+                        : before.sha256 === file.sha256
+                          ? cb({
+                                reason: 'it follows itself: "follows" names its own file',
+                            })
+                          : cb({ piece, file, follows: before }),
+                'the most a type may be'
+            );
+        });
     }
     if (piece.program) {
         return readFile(
@@ -1181,6 +1214,21 @@ function publishAssets(cb) {
                                 f.piece.manifest,
                                 _.get(have.get(f.file.sha256), 'value.manifest')
                             )));
+                //  a type's record names the version it follows: by its
+                //  record, with its version, when it is published here
+                for (const f of byHash.values()) {
+                    if (f.follows) {
+                        const before = have.get(f.follows.sha256);
+                        f.piece = {
+                            ...f.piece,
+                            source: before
+                                ? { uri: before.uri, cid: before.cid }
+                                : {
+                                      uri: `at://${account.did}/${types.item}/${f.follows.sha256}`,
+                                  },
+                        };
+                    }
+                }
                 const add = [...byHash.values()].filter(f => !unchanged(f));
                 const refs = [...byHash.keys()]
                     .filter(hash => unchanged(byHash.get(hash)))

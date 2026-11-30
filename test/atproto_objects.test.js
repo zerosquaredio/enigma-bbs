@@ -657,6 +657,29 @@ describe("AT publishing: the board's programs and live objects", () => {
             assert.equal((await call(Assets.publishAssets)).added.length, 1);
         });
 
+        it('publishes a new version naming the one it follows, by its record', async () => {
+            testConfig.atProto.publishing.assets = [type()];
+            await call(Assets.publishAssets);
+            const before = repo[Item][sha(typeBody())];
+            const v2 = typeBody({ ...Pond, version: 2 });
+            const old = write('fishing.v1.type.json', typeBody());
+            testConfig.atProto.publishing.assets = [type({ follows: old }, v2)];
+            const result = await call(Assets.publishAssets);
+            assert.deepEqual(result.added, [sha(v2)]);
+            assert.deepEqual(repo[Item][sha(v2)].value.source, {
+                uri: `at://did:plc:board/${Item}/${sha(typeBody())}`,
+                cid: before.cid,
+            });
+            //  following itself is refused
+            testConfig.atProto.publishing.assets = [
+                type({ follows: write('same.json', v2) }, v2),
+            ];
+            assert.match(
+                (await call(Assets.publishAssets)).refused[0].reason,
+                /follows itself/
+            );
+        });
+
         it("holds back deleting a published type while a listed one can't be read", async () => {
             testConfig.atProto.publishing.assets = [type()];
             await call(Assets.publishAssets);

@@ -536,6 +536,33 @@ describe('The hub space door', () => {
             assert.match(lines[1], /\|12r/);
         });
 
+        it("says a board type's values by their labels, in its order", () => {
+            const o = {
+                kind: 'at://did:plc:cool/nexus.cyberspace.dev.asset.item/abc',
+                kinds: ['at://did:plc:cool/nexus.cyberspace.dev.asset.item/abc'],
+                values: {
+                    biting: true,
+                    caught: 1234,
+                    lastAt: '2026-11-29T11:05:00.000Z',
+                    lastBy: 'Ana',
+                },
+                boardType: {
+                    name: 'Fishing pond',
+                    fields: [
+                        { name: 'caught', label: 'Fish caught', unit: 'fish' },
+                        { name: 'lastBy', label: 'Caught by' },
+                        { name: 'biting', label: 'Biting' },
+                        { name: 'lastAt', label: 'When' },
+                    ],
+                },
+            };
+            assert.equal(
+                HubSpace.describeObject(o),
+                'Fish caught 1,234 fish, Caught by Ana, Biting yes, When 2026-11-29 11:05 UTC'
+            );
+            assert.equal(HubSpace.describeObject({ ...o, values: {} }), 'no reading yet');
+        });
+
         it('says its clocks, the running one counted down', () => {
             const since = Date.parse('2026-11-29T12:00:00Z');
             const v = {

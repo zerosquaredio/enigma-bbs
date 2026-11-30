@@ -44,12 +44,23 @@ const paths = require('path');
 //  licence is an open one. Like a model, a listed program that can't be
 //  read just now holds back deletions.
 //
+//  A piece may also be a value type of the board's own (the hub's
+//  build_board_types.md): a small JSON file giving its version, category
+//  and fields, published as an asset of kind "type" keyed by the file's
+//  SHA-256, so a changed type is a new record and objects keep the version
+//  they name. A program's manifest names one by its file, { "type": path },
+//  and is published naming its address. A listed type that can't be read
+//  just now holds back deletions, as a program does: deleting one
+//  withdraws it from the hubs.
+//
 
 exports.pieces = pieces;
 exports.listed = listed;
 exports.buildItem = buildItem;
 exports.buildModelItem = buildModelItem;
 exports.buildProgramItem = buildProgramItem;
+exports.buildTypeItem = buildTypeItem;
+exports.typeProblem = typeProblem;
 exports.publishAssets = publishAssets;
 exports.listAll = listAll;
 exports.DefaultModelMaxBytes = 8 * 1024 * 1024;
@@ -58,11 +69,17 @@ exports.PreviewMaxBytes = 2 * 1024 * 1024;
 exports.PreviewMaxPixels = 2048;
 exports.ProgramMaxBytes = 1024 * 1024;
 exports.SourceMaxBytes = 256 * 1024;
+exports.TypeMaxBytes = 16 * 1024;
 
 const GlbMediaType = 'model/gltf-binary';
 const PngMediaType = 'image/png';
 const WasmMediaType = 'application/wasm';
 const SourceMediaType = 'text/plain';
+const JsonMediaType = 'application/json';
+//  a type's fields, as the hub takes them (build_board_types.md §2)
+const TypeFieldRe = /^[a-z][A-Za-z0-9]{0,31}$/;
+const TypeKinds = ['number', 'text', 'choice', 'boolean', 'time'];
+const TypeMaxFields = 16;
 //  a program's source: at most this many files, each a plain file name
 exports.SourceMaxFiles = 7;
 const SourceNameRe = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
@@ -123,6 +140,7 @@ const entryLabel = (piece, i) =>
         (text(piece.name, 80) ||
             text(piece.model, 1024) ||
             text(piece.program, 1024) ||
+            text(piece.type, 1024) ||
             text(piece.art, 1024))) ||
     `entry ${i + 1}`;
 
@@ -140,22 +158,31 @@ function listed(config) {
         const piece = _.isString(entry) ? { art: entry } : entry;
         const isModel = _.isPlainObject(piece) && !!text(piece.model, 1024);
         const isProgram = _.isPlainObject(piece) && !!text(piece.program, 1024);
+        const isType = _.isPlainObject(piece) && !!text(piece.type, 1024);
         const refuse = reason => {
             Log.warn(
                 { index: i, reason },
                 'atProto.publishing.assets: an entry cannot be published; left out'
             );
             refused.push({ entry: entryLabel(piece, i), reason });
-            if (_.isPlainObject(piece) && (piece.model || piece.image || piece.program)) {
+            if (
+                _.isPlainObject(piece) &&
+                (piece.model || piece.image || piece.program || piece.type)
+            ) {
                 modelsRefused += 1;
             }
         };
         if (
             !_.isPlainObject(piece) ||
-            (!isModel && !isProgram && !text(piece.art, 1024))
+            (!isModel && !isProgram && !isType && !text(piece.art, 1024))
         ) {
             return refuse(
-                'it names no art, no model and no program: give "art", or "model" and "image", or "program" and "source"'
+                'it names no art, no model, no program and no type: give "art", or "model" and "image", or "program" and "source", or "type"'
+            );
+        }
+        if (isType && (isModel || isProgram || text(piece.art, 1024))) {
+            return refuse(
+                'it names a type and art, a model or a program: an entry is one of them, so list them apart'
             );
         }
         if (isProgram && (isModel || text(piece.art, 1024))) {
@@ -232,15 +259,17 @@ function listed(config) {
             : null;
         const rating = piece.rating || 'general';
         out.push({
-            ...(isProgram
-                ? {
-                      program: piece.program.trim(),
-                      sources: _.castArray(piece.source).map(path => path.trim()),
-                      manifest,
-                  }
-                : isModel
-                  ? { model: piece.model.trim(), image: piece.image.trim() }
-                  : { art: piece.art.trim() }),
+            ...(isType
+                ? { type: piece.type.trim() }
+                : isProgram
+                  ? {
+                        program: piece.program.trim(),
+                        sources: _.castArray(piece.source).map(path => path.trim()),
+                        manifest,
+                    }
+                  : isModel
+                    ? { model: piece.model.trim(), image: piece.image.trim() }
+                    : { art: piece.art.trim() }),
             name: text(piece.name, 80),
             description: text(piece.description, 300),
             licence: licence && licence.id ? licence : DefaultLicence,
@@ -360,9 +389,22 @@ function programManifest(m, names = []) {
     ) {
         return 'its manifest\'s "fetch" lists at most 8 sites, by host name only: [ "api.open-meteo.com" ]';
     }
-    const values = text(m.values, 32);
+    //  a shared type by its name, or the board's own by its file (or its
+    //  address, as published)
+    let values;
+    if (_.isPlainObject(m.values)) {
+        const path = text(m.values.type, 1024);
+        if (!path) {
+            return 'its manifest\'s "values" names a type of the board\'s own by its file: { "type": "programs/fishing/fishing.type.json" }';
+        }
+        values = { type: path };
+    } else if (_.isString(m.values) && TypeAddressRe.test(m.values)) {
+        values = m.values;
+    } else {
+        values = text(m.values, 32);
+    }
     if (!values) {
-        return 'its manifest names the "values" it sets, a shared type: "weather", say';
+        return 'its manifest names the "values" it sets: a shared type ("weather", say), or a type of the board\'s own, { "type": its file }';
     }
     const more = undefined === m.moreValues ? [] : m.moreValues;
     if (
@@ -398,6 +440,54 @@ function programManifest(m, names = []) {
         ...(actions.length ? { actions } : {}),
         ...(build ? { build } : {}),
     };
+}
+
+//  A board type's address, as a manifest is published naming it
+const TypeAddressRe =
+    /^at:\/\/did:[a-z]+:[a-zA-Z0-9._:%-]{1,200}\/[a-zA-Z0-9.-]{1,200}\.asset\.item\/[0-9a-f]{64}$/;
+
+//
+//  Why a type's file (|body|) isn't one the hub would take, in brief: the
+//  hub checks every rule (its build_board_types.md §2); this catches what
+//  a sysop most likely got wrong. Null when it looks right.
+//
+function typeProblem(body) {
+    let v;
+    try {
+        v = JSON.parse(body.toString('utf8'));
+    } catch (e) {
+        return `the type is not JSON: ${e.message}`;
+    }
+    if (!_.isPlainObject(v)) {
+        return 'the type is a JSON object: { "version": 1, "category": "game", "fields": [ ... ] }';
+    }
+    if (!Number.isInteger(v.version) || v.version < 1 || v.version > 1000000) {
+        return 'the type\'s "version" is a whole number, 1 to 1000000';
+    }
+    if (!_.isString(v.category) || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(v.category)) {
+        return 'the type\'s "category" is one of game, weather, money, service, sensor, social, place or other';
+    }
+    if (
+        !Array.isArray(v.fields) ||
+        v.fields.length < 1 ||
+        v.fields.length > TypeMaxFields
+    ) {
+        return `the type has 1 to ${TypeMaxFields} "fields"`;
+    }
+    const names = [];
+    for (const [i, f] of v.fields.entries()) {
+        if (!_.isPlainObject(f) || !_.isString(f.name) || !TypeFieldRe.test(f.name)) {
+            return `the type's field ${i + 1} has a "name": a letter, then letters and digits, at most 32`;
+        }
+        if (names.includes(f.name)) {
+            return `the type has two fields named ${f.name}`;
+        }
+        names.push(f.name);
+        if (!TypeKinds.includes(f.kind)) {
+            return `the type's field ${f.name} has a "kind": ${TypeKinds.join(', ')}`;
+        }
+    }
+    return null;
 }
 
 //
@@ -470,6 +560,29 @@ function buildModelItem(piece, model, image, blobs, config = Config(), now = new
         now
     );
     return { ...record, kind: 'object' };
+}
+
+//  The record for a board type, its file and its uploaded file
+function buildTypeItem(piece, file, blob, config = Config(), now = new Date()) {
+    const record = itemRecord(
+        piece,
+        file,
+        'a value type for live objects',
+        [{ form: 'type', file: fileOf(file), blob }],
+        config,
+        now
+    );
+    const open = OpenLicences.includes(piece.licence.id);
+    return {
+        ...record,
+        kind: 'type',
+        permissions: {
+            use: 'anyone',
+            copy: open ? 'anyone' : 'nobody',
+            restyle: 'nobody',
+            remix: open ? 'anyone' : 'nobody',
+        },
+    };
 }
 
 //
@@ -629,6 +742,25 @@ function readFile(
 //  published
 //
 function findFiles(piece, config, cb) {
+    //  a type's file, checked as the hub would in brief
+    const typeFile = (path, done) =>
+        readFile(
+            path,
+            'type',
+            JsonMediaType,
+            exports.TypeMaxBytes,
+            (problem, file) => {
+                if (problem) {
+                    return done(problem);
+                }
+                const reason = typeProblem(file.body);
+                return reason ? done({ reason }) : done(null, file);
+            },
+            'the most a type may be'
+        );
+    if (piece.type) {
+        return typeFile(piece.type, (problem, file) => cb(problem || { piece, file }));
+    }
     if (piece.program) {
         return readFile(
             piece.program,
@@ -658,7 +790,22 @@ function findFiles(piece, config, cb) {
                                 reason: `the program's source is ${megabytes(total)} together, over the limit of ${megabytes(exports.SourceMaxBytes)}`,
                             });
                         }
-                        return cb({ piece, file: program, sources });
+                        //  the board's own type its manifest names by file
+                        const own = _.get(piece, 'manifest.values.type');
+                        if (!own) {
+                            return cb({ piece, file: program, sources });
+                        }
+                        return typeFile(own, (problem, type) =>
+                            problem
+                                ? cb(
+                                      problem.missing
+                                          ? problem
+                                          : {
+                                                reason: `the type its manifest names: ${problem.reason}`,
+                                            }
+                                  )
+                                : cb({ piece, file: program, sources, type })
+                        );
                     }
                     return readFile(
                         piece.sources[i],
@@ -758,6 +905,11 @@ function uploadPiece(account, f, published, config, cb) {
                 return next(err, blob);
             }
         );
+    if (f.piece.type) {
+        return upload(f.file, (err, blob) =>
+            err ? cb(err) : cb(null, buildTypeItem(f.piece, f.file, blob, config))
+        );
+    }
     if (f.sources) {
         return upload(f.file, (err, program) => {
             if (err) {
@@ -901,13 +1053,25 @@ function publishAssets(cb) {
         wanted.pieces,
         (piece, next) =>
             findFiles(piece, config, found => {
-                if ((piece.model || piece.program) && !found.file) {
+                if ((piece.model || piece.program || piece.type) && !found.file) {
                     modelsOut += 1;
+                }
+                //  a manifest naming the board's own type by its file is
+                //  published naming its address: this account's, by hash
+                if (found.type) {
+                    found.piece = {
+                        ...found.piece,
+                        manifest: {
+                            ...found.piece.manifest,
+                            values: `at://${account.did}/${types.item}/${found.type.sha256}`,
+                        },
+                    };
                 }
                 if (found.missing) {
                     result.missing.push(found.missing);
                 } else if (found.reason) {
-                    const entry = piece.name || piece.model || piece.program;
+                    const entry =
+                        piece.name || piece.model || piece.program || piece.type;
                     Log.warn(
                         { entry, reason: found.reason },
                         'atProto.publishing.assets: an entry cannot be published; left out'
@@ -938,7 +1102,9 @@ function publishAssets(cb) {
                     unlisted,
                     r =>
                         modelsOut > 0 &&
-                        (versionOf(r, 'model') || versionOf(r, 'program'))
+                        (versionOf(r, 'model') ||
+                            versionOf(r, 'program') ||
+                            versionOf(r, 'type'))
                 );
                 //  a model published with another picture is written again
                 //  and a program with another source or manifest

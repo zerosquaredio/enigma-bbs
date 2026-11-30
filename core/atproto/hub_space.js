@@ -613,13 +613,43 @@ function gridText(o, { turned = false } = {}) {
     return [head, ...lines];
 }
 
+//
+//  A board's own type's values in words (the hub's build_board_types.md
+//  §4): each field set, its label, value and unit, in the type's order
+//
+const IsoTimeRe = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?Z$/;
+function boardTypeWords(t, v) {
+    const fields = Array.isArray(t.fields) ? t.fields.slice(0, 16) : [];
+    return fields
+        .filter(f => f && 'string' === typeof f.name && undefined !== v[f.name])
+        .map(f => {
+            const x = v[f.name];
+            const label = clean(String(f.label || f.name), 40);
+            const unit =
+                'string' === typeof f.unit && f.unit ? ` ${clean(f.unit, 16)}` : '';
+            const said =
+                'boolean' === typeof x
+                    ? x
+                        ? 'yes'
+                        : 'no'
+                    : Number.isFinite(x)
+                      ? `${num(x)}${unit}`
+                      : IsoTimeRe.test(String(x))
+                        ? `${String(x).slice(0, 16).replace('T', ' ')} UTC`
+                        : clean(String(x), 200);
+            return `${label} ${said}`;
+        });
+}
+
 //  A live object's values in words: each of its types, the first first
 //  (its others' values are in |more|, by type)
 function describeObject(o) {
     const obj = v => (v && 'object' === typeof v && !Array.isArray(v) ? v : {});
     const kinds = Array.isArray(o.kinds) && o.kinds.length ? o.kinds : [o.kind];
     const parts = kinds.flatMap((kind, i) =>
-        typeWords(kind, 0 === i ? obj(o.values) : obj(obj(o.more)[kind]))
+        0 === i && o.boardType && 'object' === typeof o.boardType
+            ? boardTypeWords(o.boardType, obj(o.values))
+            : typeWords(kind, 0 === i ? obj(o.values) : obj(obj(o.more)[kind]))
     );
     return parts.length ? parts.join(', ') : 'no reading yet';
 }

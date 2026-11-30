@@ -464,6 +464,133 @@ describe("AT publishing: the board's programs and live objects", () => {
         });
     });
 
+    describe("the board's own value types", () => {
+        const Pond = {
+            version: 1,
+            category: 'game',
+            fields: [
+                {
+                    name: 'caught',
+                    label: 'Fish caught',
+                    kind: 'number',
+                    min: 0,
+                    max: 1000000,
+                    unit: 'fish',
+                },
+                { name: 'biting', label: 'Biting', kind: 'boolean' },
+            ],
+        };
+        const typeBody = (v = Pond) => Buffer.from(JSON.stringify(v));
+        const type = (more = {}, body = typeBody()) =>
+            Object.assign(
+                {
+                    type: write('fishing.type.json', body),
+                    name: 'Fishing pond',
+                    description: 'What the pond has given up today',
+                    themes: ['fishing'],
+                    licence: { id: 'CC0-1.0' },
+                },
+                more
+            );
+
+        it('publishes a type: its file, keyed by its hash, of kind type', async () => {
+            testConfig.atProto.publishing.assets = [type()];
+            const result = await call(Assets.publishAssets);
+            assert.deepEqual(result.added, [sha(typeBody())]);
+            const r = repo[Item][sha(typeBody())].value;
+            assert.equal(r.kind, 'type');
+            assert.equal(r.name, 'Fishing pond');
+            assert.deepEqual(r.themes, ['fishing']);
+            assert.deepEqual(
+                r.versions.map(v => [v.form, v.file.sha256, v.file.mediaType]),
+                [['type', sha(typeBody()), 'application/json']]
+            );
+            assert.equal(uploadTypes[sha(typeBody())], 'application/json');
+            assert.equal(r.permissions.copy, 'anyone', 'an open licence');
+            //  unchanged: kept; changed: a new record, the old one deleted
+            assert.deepEqual((await call(Assets.publishAssets)).kept, [sha(typeBody())]);
+            const v2 = typeBody({ ...Pond, version: 2 });
+            testConfig.atProto.publishing.assets = [type({}, v2)];
+            const again = await call(Assets.publishAssets);
+            assert.deepEqual(again.added, [sha(v2)]);
+            assert.deepEqual(again.removed, [sha(typeBody())]);
+        });
+
+        it("publishes a program naming the board's own type by its file, as its address", async () => {
+            testConfig.atProto.publishing.assets = [
+                type(),
+                program({
+                    manifest: {
+                        fetch: [],
+                        values: { type: write('fishing.type.json', typeBody()) },
+                    },
+                }),
+            ];
+            const result = await call(Assets.publishAssets);
+            assert.deepEqual(result.refused, []);
+            assert.deepEqual(result.added.sort(), [sha(Module), sha(typeBody())].sort());
+            assert.equal(
+                repo[Item][sha(Module)].value.manifest.values,
+                `at://did:plc:board/${Item}/${sha(typeBody())}`
+            );
+            //  unchanged, both are kept
+            assert.deepEqual(
+                (await call(Assets.publishAssets)).kept.sort(),
+                [sha(Module), sha(typeBody())].sort()
+            );
+        });
+
+        it('refuses a type the hub would not take, or an entry that is a type and more', async () => {
+            const refused = async (entry, why) => {
+                testConfig.atProto.publishing.assets = [entry];
+                const result = await call(Assets.publishAssets);
+                assert.deepEqual(result.added, []);
+                assert.match(result.refused[0].reason, why);
+            };
+            await refused(type({}, Buffer.from('not json')), /not JSON/);
+            await refused(type({}, typeBody({ ...Pond, version: 0 })), /"version"/);
+            await refused(type({}, typeBody({ ...Pond, fields: [] })), /1 to 16/);
+            await refused(
+                type(
+                    {},
+                    typeBody({ ...Pond, fields: [{ name: 'Caught', kind: 'number' }] })
+                ),
+                /"name"/
+            );
+            await refused(
+                type({}, typeBody({ ...Pond, fields: [{ name: 'c', kind: 'colour' }] })),
+                /"kind"/
+            );
+            await refused(
+                type({}, Buffer.alloc(17 * 1024, 32)),
+                /over the limit .*the most a type may be/
+            );
+            await refused(type({ art: 'x.ans' }), /an entry is one of them/);
+            await refused(
+                program({
+                    manifest: {
+                        fetch: [],
+                        values: { type: write('bad.type.json', Buffer.from('{}')) },
+                    },
+                }),
+                /the type its manifest names: the type's "version"/
+            );
+            await refused(
+                program({ manifest: { fetch: [], values: {} } }),
+                /by its file/
+            );
+        });
+
+        it("holds back deleting a published type while a listed one can't be read", async () => {
+            testConfig.atProto.publishing.assets = [type()];
+            await call(Assets.publishAssets);
+            fs.rmSync(paths.join(root, 'fishing.type.json'));
+            const result = await call(Assets.publishAssets);
+            assert.deepEqual(result.held, [sha(typeBody())]);
+            assert.ok(repo[Item][sha(typeBody())], 'still published');
+        });
+    });
+
     describe('live objects', () => {
         const berlin = (more = {}) =>
             Object.assign(

@@ -344,6 +344,7 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             here: 'anyone here',
             near: 'anyone near it',
             owner: 'its owner',
+            handlers: 'those who look after it',
         };
         if (!after.length) {
             this.addLine(`|07${safe(found.title, 60)}|08:`);
@@ -449,6 +450,12 @@ exports.getModule = class HubSpaceModule extends MenuModule {
                       .join('|08, ')}|08.`
                 : '|08Nobody else is here.'
         );
+        //  mobs here, by their own line (the hub's build_mobs.md §4)
+        for (const e of model.state.entities.values()) {
+            if ('object' === e.type && e.mob && e.zone === zone.id) {
+                this.addLine(`|07${safe(e.mob.short, 100)}`);
+            }
+        }
         const boards = [...model.state.entities.values()].filter(
             e => 'leaf' === e.type && e.zone === zone.id
         );
@@ -464,6 +471,9 @@ exports.getModule = class HubSpaceModule extends MenuModule {
     lookAt(o) {
         const model = this.live.model;
         const safe = (t, n) => HubSpace.pipeSafe(String(t || ''), n);
+        if (o.mob) {
+            this.addLine(`|07${safe(o.title, 60)}|08: ${safe(o.mob.long, 1000)}`);
+        }
         this.addLine(
             `|07${safe(o.title, 60)}|08: ${safe(HubSpace.describeObject(o), 300)}`
         );
@@ -528,8 +538,11 @@ exports.getModule = class HubSpaceModule extends MenuModule {
     moved(m) {
         const model = this.live && this.live.model;
         const zone = model && model.myZone();
-        if (!zone || !m || m.person === model.you) {
+        if (!zone || !m || (m.person && m.person === model.you)) {
             return;
+        }
+        if (m.object) {
+            return this.mobMoved(m, zone);
         }
         const who = `|07${HubSpace.pipeSafe(model.nameOf(m.person), 40)}|08`;
         const fromHere = m.from && m.from.zone === zone.id;
@@ -546,6 +559,38 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             );
         } else if (fromHere && toHere && m.to.near === model.you) {
             this.addLine(`${who} walks up to you.`);
+        }
+    }
+
+    //  A mob coming and going (the hub's build_mobs.md §4)
+    mobMoved(m, zone) {
+        const model = this.live.model;
+        const name = `|07${HubSpace.pipeSafe(String(m.title || 'Something'), 60)}|08`;
+        const fromHere = m.from && m.from.zone === zone.id;
+        const toHere = m.to && m.to.zone === zone.id;
+        if (toHere && !fromHere) {
+            const way =
+                m.to.near && String(m.to.near).startsWith('exit:')
+                    ? ` from the ${HubSpace.pipeSafe(String(m.to.near).slice(5), 24)}`
+                    : '';
+            this.addLine(
+                `${name} ${m.from ? `comes in${way}` : 'is here'}${m.moderated ? ', sent here' : ''}.`
+            );
+        } else if (fromHere && !toHere) {
+            this.addLine(
+                `${name} ${m.to ? `goes off${m.exit ? ` by the ${HubSpace.pipeSafe(m.exit, 24)}` : ''}` : 'is gone'}${m.moderated ? ', sent away' : ''}.`
+            );
+        } else if (fromHere && toHere && m.to.near === model.you) {
+            this.addLine(`${name} comes up to you.`);
+        } else if (
+            fromHere &&
+            toHere &&
+            m.to.near &&
+            m.to.near !== (m.from && m.from.near)
+        ) {
+            this.addLine(
+                `${name} goes over to |07${HubSpace.pipeSafe(model.nameOf(m.to.near), 40)}|08.`
+            );
         }
     }
 

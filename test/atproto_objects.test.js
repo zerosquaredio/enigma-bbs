@@ -749,6 +749,36 @@ describe("AT publishing: the board's programs and live objects", () => {
             assert.deepEqual(repo[ObjectType].berlin.value.look, { kind: 'badge' });
         });
 
+        it('publishes a mob as written, for the hub to check, and refuses one without its home or line', async () => {
+            const mob = {
+                home: 'garden',
+                roams: ['garden', 'entry'],
+                short: 'A small robot dog is sniffing around here.',
+                long: 'A knee-high robot dog with felt ears.',
+                handlers: ['board:coolbbs'],
+            };
+            testConfig.atProto.publishing.objects = [
+                berlin({ name: 'dog', title: 'The robot dog', interval: 'none', mob }),
+                berlin({ name: 'nohome', mob: { short: 'A cat.' } }),
+                berlin({ name: 'list', mob: ['garden'] }),
+                berlin({
+                    name: 'huge',
+                    mob: { home: 'garden', short: 'x', long: 'x'.repeat(5000) },
+                }),
+            ];
+            const result = await call(Objects.publishObjects);
+            assert.deepEqual(result.added, ['dog']);
+            assert.deepEqual(repo[ObjectType].dog.value.mob, mob);
+            const reasons = result.refused.map(r => `${r.entry}: ${r.reason}`).join('\n');
+            assert.match(reasons, /nohome: its "mob" is/);
+            assert.match(reasons, /list: its "mob" is/);
+            assert.match(reasons, /huge: its "mob" is .* at most 4096 bytes/);
+            //  an object without one has none
+            testConfig.atProto.publishing.objects = [berlin()];
+            await call(Objects.publishObjects);
+            assert.equal('mob' in repo[ObjectType].berlin.value, false);
+        });
+
         it("names another account's program by its hash and DID", async () => {
             const hash = 'a'.repeat(64);
             testConfig.atProto.publishing.objects = [

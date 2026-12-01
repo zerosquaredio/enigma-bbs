@@ -35,6 +35,7 @@ exports.objects = objects;
 exports.buildObject = buildObject;
 exports.publishObjects = publishObjects;
 exports.MaxInputBytes = 1024;
+exports.MaxMobBytes = 4096;
 exports.MinInterval = 60;
 exports.MaxInterval = 24 * 60 * 60;
 
@@ -127,6 +128,24 @@ function objects(config, cb) {
         //  how it is drawn: a badge, or "grid", a board drawn from its
         //  values, for a type that has one, as chess (§6.3)
         const look = 'grid' === e.look ? 'grid' : 'badge';
+        //  a mob, an object that moves (the hub's build_mobs.md §2): its
+        //  home place, the places it may roam, its line in a room and its
+        //  description, and who may look after it. The hub checks the rest
+        const mob = e.mob;
+        if (undefined !== mob) {
+            if (
+                !_.isPlainObject(mob) ||
+                !_.isString(mob.home) ||
+                !_.isString(mob.short) ||
+                Buffer.byteLength(JSON.stringify(mob)) > exports.MaxMobBytes
+            ) {
+                refuse(
+                    label,
+                    `its "mob" is { "home": PLACE, "short": "A small robot dog is here.", "long": …, "roams": [ … ] }, at most ${exports.MaxMobBytes} bytes`
+                );
+                return next(i + 1);
+            }
+        }
         const keep = program => {
             seen.add(name);
             out.push({
@@ -136,6 +155,7 @@ function objects(config, cb) {
                 input,
                 interval,
                 look,
+                ...(undefined === mob ? {} : { mob }),
             });
             return next(i + 1);
         };
@@ -187,6 +207,7 @@ function buildObject(o, did, config = Config(), now = new Date()) {
         input: o.input,
         ...(null === o.interval ? {} : { interval: o.interval }),
         look: { kind: o.look || 'badge' },
+        ...(o.mob ? { mob: o.mob } : {}),
         createdAt: now.toISOString(),
     };
 }

@@ -5,7 +5,7 @@
 > developed to be offered to [upstream ENiGMA½](https://github.com/NuSkooler/enigma-bbs);
 > `master` mirrors upstream. See the framework repo for how the projects fit together.
 
-![ENiGMA½ BBS](website/src/content/docs/assets/images/enigma-bbs.png "ENiGMA½ BBS")
+![ENiGMA½ BBS](https://raw.githubusercontent.com/NuSkooler/enigma-bbs/master/website/src/content/docs/assets/images/enigma-bbs.png "ENiGMA½ BBS")
 
 ENiGMA½ is a modern BBS software with a nostalgic flair!
 
@@ -46,7 +46,7 @@ Below are just some of the features ENiGMA½ supports out of the box:
  ...and much much more. Please check out [the issue tracker](https://github.com/NuSkooler/enigma-bbs/issues) and feel free to request features (or contribute!) features!
 
 ## Documentation
-[Browse the docs online](https://enigma-bbs.github.io/). The same content lives in [website/src/content/docs/](./website/src/content/docs/) if you would rather read it here, and pull requests against it are welcome.
+[Browse the docs online](https://enigma-bbs.github.io/). The same content lives in [`website/src/content/docs/`](https://github.com/NuSkooler/enigma-bbs/tree/master/website/src/content/docs) on GitHub if you would rather read it there, and pull requests against it are welcome.
 
 ## Installation
 On most *nix systems simply run the following from your terminal:

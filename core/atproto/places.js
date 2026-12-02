@@ -148,6 +148,25 @@ function places(config) {
                 'its "enter" is who may go in: up to 10 sets of people, [ "board:coolbbs", "did:plc:..." ]'
             );
         }
+        //  ways into the board's text worlds (the hub's build_places.md §5,
+        //  stage 3): going through one opens the board's terminal
+        const portals = undefined === e.portals ? [] : e.portals;
+        if (
+            !Array.isArray(portals) ||
+            portals.length > 5 ||
+            !portals.every(
+                x =>
+                    _.isPlainObject(x) &&
+                    /^[a-z0-9][a-z0-9 -]{0,23}$/.test(text(x.name, 24) || '') &&
+                    text(x.title, 60)
+            ) ||
+            new Set(portals.map(x => text(x.name, 24))).size !== portals.length
+        ) {
+            return refuse(
+                label,
+                'its "portals" are up to 5 [ { "name": "mud", "title": "The Old MUD", "description": ... } ], each name its own'
+            );
+        }
         let way = undefined;
         if (undefined !== e.door) {
             const doorName = _.isPlainObject(e.door) ? text(e.door.name, 40) : undefined;
@@ -173,6 +192,18 @@ function places(config) {
             exits: exits.map(x => ({ name: text(x.name, 40), to: x.to.trim() })),
             door: way,
             enter,
+            portals: portals.length
+                ? portals.map(x =>
+                      _.omitBy(
+                          {
+                              name: text(x.name, 24),
+                              title: text(x.title, 60),
+                              description: text(x.description, 300),
+                          },
+                          _.isUndefined
+                      )
+                  )
+                : undefined,
         });
     });
     if (out.length && !door) {
@@ -202,6 +233,7 @@ function buildPlace(p, config = Config(), now = new Date()) {
             exits: p.exits,
             door: p.door,
             enter: p.enter,
+            portals: p.portals,
             createdAt: now.toISOString(),
         },
         _.isUndefined

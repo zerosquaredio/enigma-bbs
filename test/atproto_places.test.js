@@ -222,6 +222,23 @@ describe("AT publishing: the board's rooms", () => {
         assert.match(result.refused[0].reason, /its "enter" is who may go in/);
     });
 
+    it('publishes ways into its text worlds, and refuses ones it cannot', async () => {
+        testConfig.atProto.publishing.places = [
+            reading({
+                portals: [
+                    { name: 'mud', title: 'The Old MUD', description: 'From 1994.' },
+                ],
+            }),
+            hall({ portals: [{ name: 'Bad!', title: 'x' }] }),
+        ];
+        const result = await call(Places.publishPlaces);
+        assert.deepEqual(result.added, ['reading']);
+        assert.deepEqual(repo[PlaceType].reading.portals, [
+            { name: 'mud', title: 'The Old MUD', description: 'From 1994.' },
+        ]);
+        assert.match(result.refused[0].reason, /its "portals"/);
+    });
+
     it('publishes none without a way in', async () => {
         testConfig.atProto.publishing.places = [hall()];
         const result = await call(Places.publishPlaces);

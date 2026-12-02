@@ -162,7 +162,13 @@ function buildReport(settings, cb) {
         const members = [];
         const next = i => {
             if (i >= userIds.length) {
-                return cb(null, { bbs: settings.name, members });
+                //  and whether the board takes sign-on from the hub
+                //  (hub_sign_on.js); the hub uses it only if it allows it
+                const report = { bbs: settings.name, members };
+                if (true === _.get(Config(), 'atProto.hub.signOn')) {
+                    report.signOn = true;
+                }
+                return cb(null, report);
             }
             deps_.loadUser(userIds[i], (err, user) => {
                 if (!err && user) {

@@ -797,6 +797,11 @@ module.exports = () => {
                 //  the agent config the hub gave (subdomain, metadatas.token)
                 name: '',
                 token: '',
+                //  trust the hub's word for who someone is: someone signed
+                //  in at the hub who opens this board's terminal from there
+                //  is logged in without a prompt (the hub must allow it too;
+                //  needs presence, which tells the hub)
+                signOn: false,
                 //  tell the hub which members are on, for those who chose to
                 //  be shown there (off for each member until they turn it on)
                 presence: {
@@ -818,6 +823,9 @@ module.exports = () => {
                 enabled: false,
                 //  how long a browser stays signed in
                 sessionDays: 30,
+                //  where "Sign in with Bluesky" starts for someone who gives
+                //  no handle (an https:// AT sign-in server); "" for none
+                signInServer: 'https://bsky.social',
                 //  web origins (e.g. "https://bbs.example.com") whose pages
                 //  may use the sign-in, besides the board's own web address
                 allowedOrigins: [],

@@ -407,6 +407,92 @@ describe('AT web sign-in', () => {
             assert.equal(again.headers.Location, '/_enig/signin?m=expired');
         });
 
+        describe('with no handle', () => {
+            const post = body => {
+                const authorized = [];
+                AtProtoOAuth.resolveIdentity = (input, cb) =>
+                    setImmediate(() =>
+                        cb(null, { did: 'did:plc:bob', handle: 'bob.test' })
+                    );
+                AtProtoOAuth.authorize = (input, options, cb) => {
+                    authorized.push({ input, state: options.state });
+                    setImmediate(() =>
+                        cb(null, 'https://bsky.social/oauth/authorize?y=1')
+                    );
+                };
+                return run(
+                    (req, res) => WebSignIn.routeSignIn(webServer, req, res),
+                    makeReq({ method: 'POST', headers: { origin: BoardOrigin }, body })
+                ).then(resp => ({ resp, authorized }));
+            };
+
+            it('offers a button that needs no handle, unless there is no server', async () => {
+                const page = () =>
+                    run(
+                        (req, res) => WebSignIn.routeStartPage(webServer, req, res),
+                        makeReq({ url: '/_enig/signin' })
+                    );
+                let resp = await page();
+                assert.match(
+                    resp.body,
+                    /name="via" value="server">Sign in with Bluesky</
+                );
+                assert.doesNotMatch(resp.body, / required>/);
+
+                testConfig.atProto.webSignIn.signInServer = '';
+                resp = await page();
+                assert.doesNotMatch(resp.body, /value="server"/);
+                assert.match(resp.body, / required>/);
+            });
+
+            it('starts at the sign-in server, unless a handle was typed', async () => {
+                let { resp, authorized } = await post('via=server&handle=');
+                assert.equal(
+                    resp.headers.Location,
+                    'https://bsky.social/oauth/authorize?y=1'
+                );
+                assert.equal(authorized[0].input, 'https://bsky.social');
+                assert.ok(setCookies(resp)[WebSignIn.FlowCookieName]);
+
+                ({ authorized } = await post('via=server&handle=bob.test'));
+                assert.equal(authorized[0].input, 'did:plc:bob', 'the handle typed');
+
+                testConfig.atProto.webSignIn.signInServer = 'http://insecure.example';
+                ({ resp, authorized } = await post('via=server&handle='));
+                assert.equal(resp.headers.Location, '/_enig/signin');
+                assert.equal(authorized.length, 0);
+            });
+
+            it('signs in whoever approved, with their handle as checked', async () => {
+                const { resp, authorized } = await post('via=server&handle=');
+                const flow = setCookies(resp)[WebSignIn.FlowCookieName].value;
+                const done = await callback(`${WebSignIn.FlowCookieName}=${flow}`, null, {
+                    did: 'did:plc:bob',
+                    state: authorized[0].state,
+                });
+                assert.equal(done.headers.Location, '/_enig/ws-term/?connect=1');
+                const session = setCookies(done)[WebSignIn.SessionCookieName];
+                const stored = store.get(WebSignIn.hashToken(session.value));
+                assert.equal(stored.did, 'did:plc:bob');
+                assert.equal(stored.handle, 'bob.test');
+            });
+
+            it('signs them in with no handle when theirs does not check out', async () => {
+                const { resp, authorized } = await post('via=server&handle=');
+                AtProtoOAuth.resolveIdentity = (input, cb) =>
+                    setImmediate(() => cb(new Error('no such handle')));
+                const flow = setCookies(resp)[WebSignIn.FlowCookieName].value;
+                const done = await callback(`${WebSignIn.FlowCookieName}=${flow}`, null, {
+                    did: 'did:plc:carol',
+                    state: authorized[0].state,
+                });
+                const session = setCookies(done)[WebSignIn.SessionCookieName];
+                const stored = store.get(WebSignIn.hashToken(session.value));
+                assert.equal(stored.did, 'did:plc:carol');
+                assert.ok(!stored.handle, 'no handle');
+            });
+        });
+
         it('says so when the member denies it', async () => {
             const { state, flowCookie } = await startSignIn();
             const err = new Error('access_denied');

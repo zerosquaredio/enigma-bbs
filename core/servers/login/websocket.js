@@ -9,6 +9,7 @@ const LoginServerModule = require('../../login_server_module.js');
 const { Errors } = require('../../enig_error.js');
 const { listenServer } = require('../../server_listen.js');
 const WebSignIn = require('../../atproto/web_sign_in.js');
+const HubSignOn = require('../../atproto/hub_sign_on.js');
 const {
     getClientAddress,
     hasForwardedHeaders,
@@ -211,12 +212,26 @@ class WebSocketClient extends TelnetClient {
 
         //
         //  A browser signed in on the board's web sign-in page carries its
-        //  cookie here. Look it up while the terminal negotiates; the first
-        //  menu is chosen once both are done (see _clientReady()).
+        //  cookie here, and one sent by the board's hub a sign-on ticket
+        //  (core/atproto/hub_sign_on.js), tried first. Look them up while the
+        //  terminal negotiates; the first menu is chosen once both are done
+        //  (see _clientReady()).
         //
-        this.webSignInPending = WebSignIn.isEnabled();
+        const hubTicket =
+            HubSignOn.isEnabled() && null !== HubSignOn.ticketOf(req.headers);
+        this.webSignInPending = hubTicket || WebSignIn.isEnabled();
         if (this.webSignInPending) {
-            WebSignIn.identityForConnection(req.headers, (err, identity) => {
+            const fromWeb = cb =>
+                WebSignIn.isEnabled()
+                    ? WebSignIn.identityForConnection(req.headers, cb)
+                    : cb(null, null);
+            const lookUp = hubTicket
+                ? cb =>
+                      HubSignOn.identityForConnection(req.headers, (err, identity) =>
+                          identity ? cb(null, identity) : fromWeb(cb)
+                      )
+                : fromWeb;
+            lookUp((err, identity) => {
                 this.webSignInPending = false;
                 this.webSignInIdentity = identity || null;
                 if (this.webSignInReadyWaiting) {

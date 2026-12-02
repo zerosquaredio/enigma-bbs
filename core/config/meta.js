@@ -1099,6 +1099,11 @@ module.exports = {
         type: 'string',
         description: "The board's token on the hub (metadatas.token in the hub's agent config).",
     },
+    'atProto.hub.signOn': {
+        type: 'boolean',
+        description:
+            "Trust the hub's word for who someone is: someone signed in at the hub who opens this board's terminal from there is logged in without a prompt, as the user linked to their account. The hub must allow the board too, and presence must be on, which tells the hub.",
+    },
     'atProto.hub.presence.enabled': {
         type: 'boolean',
         description:
@@ -1123,6 +1128,11 @@ module.exports = {
         type: 'number',
         min: 1,
         description: 'How long a browser stays signed in.',
+    },
+    'atProto.webSignIn.signInServer': {
+        type: 'string',
+        description:
+            'Where "Sign in with Bluesky" starts for someone who gives no handle: the https:// address of an AT sign-in server, where a browser already signed in only approves. Empty: the page asks for a handle alone.',
     },
     'atProto.webSignIn.allowedOrigins': {
         type: 'array',

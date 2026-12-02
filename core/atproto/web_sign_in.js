@@ -70,6 +70,7 @@ const FlowTimeoutSeconds = 10 * 60;
 const MaxPendingFlows = 1000;
 const MaxFormBytes = 2048;
 const DefaultSessionDays = 30;
+const DefaultSignInServer = 'https://bsky.social';
 const TermUrl = '/_enig/ws-term/?connect=1';
 
 //  Pages here carry no secrets in their URLs, but there is no reason to
@@ -102,6 +103,17 @@ function isEnabled(config = Config()) {
         true === _.get(config, 'atProto.enabled') &&
         true === _.get(config, 'atProto.webSignIn.enabled')
     );
+}
+
+//
+//  Where "Sign in with Bluesky" starts for someone who gives no handle: an
+//  AT sign-in server's https:// address; null for none (only the handle)
+//
+function signInServer(config = Config()) {
+    const server = _.get(config, 'atProto.webSignIn.signInServer', DefaultSignInServer);
+    return _.isString(server) && /^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(server)
+        ? server
+        : null;
 }
 
 function sessionLifetimeSeconds(config = Config()) {
@@ -331,16 +343,29 @@ function routeStartPage(webServer, req, resp) {
         );
     }
 
+    //  With a sign-in server, a button that needs no handle comes first;
+    //  a handle typed still wins, as Enter in its box presses that button
+    const server = signInServer();
     return sendPage(
         webServer,
         resp,
         'Sign In',
         `${messageHtml}
         <form method="post" action="${exports.SignInRoutePath}">
+            ${
+                server
+                    ? `<button type="submit" name="via" value="server">Sign in with Bluesky</button>
+            <p>Signed in to Bluesky in this browser? You only need to approve. On another AT server? Give your handle instead:</p>`
+                    : ''
+            }
             <label for="handle">Your Bluesky handle</label>
             <input type="text" id="handle" name="handle" placeholder="alice.bsky.social"
-                autocomplete="username" autocapitalize="off" spellcheck="false" required>
-            <button type="submit">Sign in with Bluesky</button>
+                autocomplete="username" autocapitalize="off" spellcheck="false"${
+                    server ? '' : ' required'
+                }>
+            <button type="submit" name="via" value="handle">${
+                server ? 'Sign in' : 'Sign in with Bluesky'
+            }</button>
         </form>`
     );
 }
@@ -395,6 +420,10 @@ function routeSignIn(webServer, req, resp) {
             /^@/,
             ''
         );
+        const server = signInServer();
+        if (!input && 'server' === form.via && server) {
+            return startAtServer(resp, server);
+        }
         if (!input) {
             return redirect(resp, exports.SignInRoutePath);
         }
@@ -437,6 +466,32 @@ function routeSignIn(webServer, req, resp) {
                 }
             );
         });
+    });
+}
+
+//
+//  "Sign in with Bluesky" with no handle: approved at |server| by whichever
+//  account the browser is signed in to there. The flow isn't tied to a DID;
+//  completeSignIn() takes the one approved.
+//
+function startAtServer(resp, server) {
+    const started = startFlow({ did: null, handle: null });
+    if (!started) {
+        Log.warn('Web sign-in: too many sign-ins in progress');
+        return redirect(resp, startPageWith('busy'));
+    }
+    AtProtoOAuth.authorize(server, { state: started.state }, (err, authorizeUrl) => {
+        if (err) {
+            takeFlow(started.state);
+            Log.warn(
+                { server, error: err.message },
+                'Web sign-in: could not start authorization'
+            );
+            return redirect(resp, startPageWith('failed'));
+        }
+        return redirect(resp, authorizeUrl, [
+            cookie(exports.FlowCookieName, started.flow.nonce, FlowTimeoutSeconds),
+        ]);
     });
 }
 
@@ -485,6 +540,26 @@ function completeSignIn(webServer, req, resp, err, result) {
         return redirect(resp, startPageWith('otherBrowser'), [clearFlow]);
     }
 
+    //  A flow started from a handle is for that account alone; one started
+    //  with no handle takes whoever approved, and their handle, checked
+    if (null === flow.did) {
+        const did = _.get(result, 'did');
+        if (!_.isString(did) || !did.startsWith('did:')) {
+            return redirect(resp, startPageWith('failed'), [clearFlow]);
+        }
+        return AtProtoOAuth.resolveIdentity(did, (err, identity) => {
+            if (err) {
+                Log.info(
+                    { did, error: err.message },
+                    'Web sign-in: no handle for the account approved'
+                );
+            }
+            const handle =
+                !err && identity && identity.did === did ? identity.handle : null;
+            return startSession(resp, { did, handle }, clearFlow);
+        });
+    }
+
     if (_.get(result, 'did') !== flow.did) {
         Log.warn(
             { expected: flow.did, approved: _.get(result, 'did') },
@@ -493,12 +568,17 @@ function completeSignIn(webServer, req, resp, err, result) {
         return redirect(resp, startPageWith('failed'), [clearFlow]);
     }
 
+    return startSession(resp, flow, clearFlow);
+}
+
+//  The browser's session for |who| ({ did, handle }), and on to the terminal
+function startSession(resp, who, clearFlow) {
     const token = randomToken();
     const lifetimeSeconds = sessionLifetimeSeconds();
     try {
         getStore().add(hashToken(token), {
-            did: flow.did,
-            handle: flow.handle,
+            did: who.did,
+            handle: who.handle,
             lifetimeSeconds,
         });
     } catch (e) {
@@ -506,7 +586,7 @@ function completeSignIn(webServer, req, resp, err, result) {
         return redirect(resp, startPageWith('failed'), [clearFlow]);
     }
 
-    Log.info({ did: flow.did }, 'Web sign-in: signed in');
+    Log.info({ did: who.did }, 'Web sign-in: signed in');
     return redirect(resp, TermUrl, [
         clearFlow,
         cookie(exports.SessionCookieName, token, lifetimeSeconds),

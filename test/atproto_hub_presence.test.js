@@ -145,6 +145,15 @@ describe('Presence reports to the hub', () => {
             });
         });
 
+        it('says the board takes sign-on from the hub, when the sysop turned it on', async () => {
+            assert.equal(
+                (await call(HubPresence.buildReport, settings())).signOn,
+                undefined
+            );
+            testConfig.atProto.hub.signOn = true;
+            assert.equal((await call(HubPresence.buildReport, settings())).signOn, true);
+        });
+
         it('leaves out the withheld, inactive accounts, and anyone not choosing it', async () => {
             const did = n => ({ [UserProps.AtProtoDid]: `did:plc:${n}` });
             users = {

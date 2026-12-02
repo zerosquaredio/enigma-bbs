@@ -207,7 +207,7 @@ The `atprotoLinkAccount` menu's views are `TL1` (the caller's handle), `TM2` (`y
 ### Web Sign-In
 With [enig-term](../loginservers/enig-term.md), callers can sign in with Bluesky once on a page of your web server, and from then on reach the board from their browser without a login prompt.
 
-* `/_enig/signin` has a "Sign in with Bluesky" form. The caller approves in the same tab, and is sent on to enig-term at `/_enig/ws-term/?connect=1`, which connects and logs them in.
+* `/_enig/signin` has a "Sign in with Bluesky" button, which needs no handle: it starts at `atProto.webSignIn.signInServer` (`https://bsky.social` by default), where a browser already signed in to Bluesky only approves, as whichever account it is signed in to. Callers on other AT servers type their handle instead, which then wins. Set `signInServer` to `""` to ask for a handle alone. The caller approves in the same tab, and is sent on to enig-term at `/_enig/ws-term/?connect=1`, which connects and logs them in.
 * Later visits to enig-term log in at once. The start page then offers "Continue to the board" and "Sign out". Logging off the board does not sign the browser out.
 * The browser keeps a cookie for `atProto.webSignIn.sessionDays`. The board stores only a hash of it, in the `atproto` database, so sessions survive restarts.
 * Each time enig-term connects with the cookie, the board refreshes the caller's AT session with their account host. If they have revoked the board's access there (for Bluesky, in their account's settings), that fails and the browser is signed out.
@@ -469,6 +469,22 @@ atProto: {
 A member doesn't need to be logged in to the board to take part in the hub's common space: the board's report is what vouches for them. But someone who has the board open and turns to the hub's page to chat looks idle to the board. So the hub, in its answer to each report, says which of the board's members are in its space now, and when they last did something there. While it does, the board counts that as activity, and gives them `atProto.hub.presence.hubIdleMinutes` (30 by default) from their last action on either side before logging them off. A window left open on the hub still frees its node in the end.
 
 The hub says this only about members the board itself reported, and only while their presence on the hub is on: the board learns that they are in the hub's space, and when they last did something there, nothing more.
+
+### Sign-On From the Hub
+Someone signed in at the hub who opens the board's terminal from there (its map, a portal, or "Connect in your browser" on the board's page at the hub) can be logged in straight away, with no handle and no approval page, even the first time. Turn it on with:
+
+```hjson
+atProto: {
+    hub: {
+        signOn: true
+    }
+}
+```
+
+* **It trusts the hub's word for who someone is.** The hub gives the browser a ticket, good for a minute and once, in a cookie (`hub_signon`) on the board's address at the hub. enig-term's connection carries it here, and the board sends it back to the hub with its token, to learn the account's DID and handle. Members only ever give a board their identity (the bare `atproto` scope), so this is what the board would learn from them anyway.
+* **The hub must allow it too,** in its own settings, and it tells boards apart only from their presence reports, which say the board takes it: so `atProto.hub.presence.enabled` must be on as well. Each person can also turn it off at the hub.
+* **The login itself** is as for web sign-in: a user linked to the account is logged in, an account with no user yet goes on to link or apply, and account states, 2FA and `atProto.login.secureConnectionsOnly` all apply, through the same `webSignInConnected` menu. If anything fails (the ticket used or expired, the hub out of reach), the caller gets the usual login screen.
+* **Only from the board's own address:** the connection's `Origin` must be `https://<name>.<the hub's host>`, the board's web address, or one of `atProto.webSignIn.allowedOrigins`. It doesn't need `atProto.webSignIn.enabled`; with both on, a hub ticket is tried first.
 
 ### The Hub's Space as a Door
 With presence on the hub set up, members can open the hub's common space from inside the board: the `hubSpace` menu in the main menu template, behind a commented out `HS` command. It needs nothing more in `config.hjson`.

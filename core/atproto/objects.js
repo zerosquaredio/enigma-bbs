@@ -43,6 +43,19 @@ const RkeyRe = /^[A-Za-z0-9._~-]{1,64}$/;
 const DidRe = /^did:[a-z]+:[a-zA-Z0-9._:%-]{1,200}$/;
 const Sha256Re = /^[0-9a-f]{64}$/;
 
+//  Sets of people (the hub's build_groups.md): up to 10 strings, as the hub
+//  reads them (a DID, board:NAME, group:NAME, list:at://..., with ?days
+//  conditions); the hub checks the rest. Returns the list, or null
+function setsOf(value) {
+    if (!Array.isArray(value) || value.length > 10) {
+        return null;
+    }
+    const out = value.map(v =>
+        _.isString(v) && v.trim() && v.length <= 600 ? v.trim() : null
+    );
+    return out.every(Boolean) ? out : null;
+}
+
 function nsidPrefix(config) {
     return _.get(config, 'atProto.publishing.nsidPrefix', DefaultNsidPrefix);
 }
@@ -146,6 +159,27 @@ function objects(config, cb) {
                 return next(i + 1);
             }
         }
+        //  who may use each of its actions, by name, as sets of people, in
+        //  place of its program's level (the hub's build_groups.md stage 3)
+        let who = undefined;
+        if (undefined !== e.who) {
+            const given = _.isPlainObject(e.who) ? Object.entries(e.who) : null;
+            const checked =
+                given && given.length <= 20
+                    ? given.map(([action, sets]) => [
+                          /^[a-z][a-z0-9-]{0,31}$/.test(action) ? action : null,
+                          setsOf(sets),
+                      ])
+                    : null;
+            if (!checked || checked.some(([action, sets]) => !action || !sets)) {
+                refuse(
+                    label,
+                    'its "who" is { "ACTION": [ sets of people ] }: who may use each action, up to 10 sets each'
+                );
+                return next(i + 1);
+            }
+            who = Object.fromEntries(checked);
+        }
         const keep = program => {
             seen.add(name);
             out.push({
@@ -156,6 +190,7 @@ function objects(config, cb) {
                 interval,
                 look,
                 ...(undefined === mob ? {} : { mob }),
+                ...(undefined === who ? {} : { who }),
             });
             return next(i + 1);
         };
@@ -208,6 +243,7 @@ function buildObject(o, did, config = Config(), now = new Date()) {
         ...(null === o.interval ? {} : { interval: o.interval }),
         look: { kind: o.look || 'badge' },
         ...(o.mob ? { mob: o.mob } : {}),
+        ...(o.who ? { who: o.who } : {}),
         createdAt: now.toISOString(),
     };
 }

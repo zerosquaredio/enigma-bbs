@@ -208,6 +208,20 @@ describe("AT publishing: the board's rooms", () => {
         assert.match(reasons, /hall: another room has the same "name"/);
     });
 
+    it('publishes who may go in, and refuses what is not sets of people', async () => {
+        testConfig.atProto.publishing.places = [
+            reading({ enter: ['board:coolbbs', 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa'] }),
+            hall({ enter: 'everyone' }),
+        ];
+        const result = await call(Places.publishPlaces);
+        assert.deepEqual(result.added, ['reading']);
+        assert.deepEqual(repo[PlaceType].reading.enter, [
+            'board:coolbbs',
+            'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa',
+        ]);
+        assert.match(result.refused[0].reason, /its "enter" is who may go in/);
+    });
+
     it('publishes none without a way in', async () => {
         testConfig.atProto.publishing.places = [hall()];
         const result = await call(Places.publishPlaces);

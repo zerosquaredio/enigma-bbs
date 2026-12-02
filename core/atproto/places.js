@@ -44,6 +44,19 @@ const text = (value, max) =>
         ? Array.from(value.trim()).slice(0, max).join('')
         : undefined;
 
+//  Sets of people (the hub's build_groups.md): up to 10 strings, as the hub
+//  reads them (a DID, board:NAME, group:NAME, list:at://..., with ?days
+//  conditions); the hub checks the rest. Returns the list, or null
+function setsOf(value) {
+    if (!Array.isArray(value) || value.length > 10) {
+        return null;
+    }
+    const out = value.map(v =>
+        _.isString(v) && v.trim() && v.length <= 600 ? v.trim() : null
+    );
+    return out.every(Boolean) ? out : null;
+}
+
 //  [x, z] in metres
 const isPair = v =>
     Array.isArray(v) &&
@@ -128,6 +141,13 @@ function places(config) {
                 `its exit "${text(away.name, 40)}" leads to "${text(away.to, 40)}", which isn't another of the board's rooms`
             );
         }
+        const enter = undefined === e.enter ? undefined : setsOf(e.enter);
+        if (null === enter) {
+            return refuse(
+                label,
+                'its "enter" is who may go in: up to 10 sets of people, [ "board:coolbbs", "did:plc:..." ]'
+            );
+        }
         let way = undefined;
         if (undefined !== e.door) {
             const doorName = _.isPlainObject(e.door) ? text(e.door.name, 40) : undefined;
@@ -152,6 +172,7 @@ function places(config) {
             spots: e.spots,
             exits: exits.map(x => ({ name: text(x.name, 40), to: x.to.trim() })),
             door: way,
+            enter,
         });
     });
     if (out.length && !door) {
@@ -180,6 +201,7 @@ function buildPlace(p, config = Config(), now = new Date()) {
             spots: p.spots,
             exits: p.exits,
             door: p.door,
+            enter: p.enter,
             createdAt: now.toISOString(),
         },
         _.isUndefined

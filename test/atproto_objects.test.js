@@ -779,6 +779,21 @@ describe("AT publishing: the board's programs and live objects", () => {
             assert.equal('mob' in repo[ObjectType].berlin.value, false);
         });
 
+        it('publishes who may use each action, and refuses what is not sets of people', async () => {
+            testConfig.atProto.publishing.objects = [
+                berlin({ who: { cast: ['board:coolbbs'] } }),
+                berlin({ name: 'bad', who: { cast: 'board:coolbbs' } }),
+                berlin({ name: 'worse', who: { 'Not A Name': ['board:coolbbs'] } }),
+            ];
+            const result = await call(Objects.publishObjects);
+            assert.deepEqual(result.added, ['berlin']);
+            assert.deepEqual(repo[ObjectType].berlin.value.who, {
+                cast: ['board:coolbbs'],
+            });
+            assert.equal(result.refused.length, 2);
+            assert.match(result.refused[0].reason, /its "who" is/);
+        });
+
         it("names another account's program by its hash and DID", async () => {
             const hash = 'a'.repeat(64);
             testConfig.atProto.publishing.objects = [

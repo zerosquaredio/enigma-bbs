@@ -1132,7 +1132,7 @@ module.exports = {
     'atProto.webSignIn.signInServer': {
         type: 'string',
         description:
-            'Where "Sign in with Bluesky" starts for someone who gives no handle: the https:// address of an AT sign-in server, where a browser already signed in only approves. Empty: the page asks for a handle alone.',
+            'Where "Sign in with Bluesky" starts for someone who gives no handle: the https:// address of an AT sign-in server, which remembers a browser after its first sign-in there, so the caller then only approves. Empty: the page asks for a handle alone.',
     },
     'atProto.webSignIn.allowedOrigins': {
         type: 'array',

@@ -355,7 +355,7 @@ function routeStartPage(webServer, req, resp) {
             ${
                 server
                     ? `<button type="submit" name="via" value="server">Sign in with Bluesky</button>
-            <p>Signed in to Bluesky in this browser? You only need to approve. On another AT server? Give your handle instead:</p>`
+            <p>Bluesky's own sign-in page asks for your password the first time; after that it remembers you in this browser, and you only approve. On another AT server? Give your handle instead:</p>`
                     : ''
             }
             <label for="handle">Your Bluesky handle</label>

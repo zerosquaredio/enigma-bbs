@@ -1,0 +1,302 @@
+/* jslint node: true */
+'use strict';
+
+//  ENiGMA½
+const Config = require('../config').get;
+const Log = require('../logger').log;
+const { Errors } = require('../enig_error');
+const AtProtoOAuth = require('./oauth_client');
+const { placeTypes, DefaultNsidPrefix } = require('./const');
+
+//  deps
+const _ = require('lodash');
+
+//
+//  The board's rooms, published from its own AT account (the hub's
+//  build_board_places.md): each entry in atProto.publishing.places becomes
+//  a record of its own, keyed by the room's id. A hub that lets the board
+//  add rooms hosts them as places of its own, behind one door in one of
+//  its places: the room whose entry has a "door" is the way in, and the
+//  others are reached by exits among the board's own rooms. The hub
+//  decides whether they appear, and where the door stands.
+//
+//  Rooms taken off the list are deleted.
+//
+
+exports.places = places;
+exports.buildPlace = buildPlace;
+exports.publishPlaces = publishPlaces;
+exports.MaxPlaces = 50;
+exports.MaxExits = 10;
+exports.MaxSpotsBytes = 2048;
+
+//  as the hub's own place ids
+const IdRe = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
+const MaxSide = 500;
+
+function nsidPrefix(config) {
+    return _.get(config, 'atProto.publishing.nsidPrefix', DefaultNsidPrefix);
+}
+
+//  |value| trimmed and cut to |max| characters; undefined when empty
+const text = (value, max) =>
+    _.isString(value) && value.trim()
+        ? Array.from(value.trim()).slice(0, max).join('')
+        : undefined;
+
+//  [x, z] in metres
+const isPair = v =>
+    Array.isArray(v) &&
+    2 === v.length &&
+    v.every(n => _.isFinite(n) && Math.abs(n) <= MaxSide);
+
+//
+//  The rooms the sysop lists, normalized: { name, title, description,
+//  size, spots, exits: [ { name, to } ], door: { name } or undefined }.
+//  Returns { places, refused: [ { entry, reason } ] }.
+//
+function places(config) {
+    const entries = _.castArray(_.get(config, 'atProto.publishing.places', []));
+    const out = [];
+    const refused = [];
+    const refuse = (entry, reason) => {
+        Log.warn(
+            { entry, reason },
+            'atProto.publishing.places: an entry cannot be published; left out'
+        );
+        refused.push({ entry, reason });
+    };
+    //  every room's id first, so exits may name rooms listed after them
+    const ids = new Set(
+        entries
+            .filter(e => _.isPlainObject(e) && _.isString(e.name))
+            .map(e => e.name.trim())
+    );
+    const seen = new Set();
+    let door = null;
+    entries.forEach((e, i) => {
+        const label = (_.isPlainObject(e) && text(e.name, 64)) || `entry ${i + 1}`;
+        if (!_.isPlainObject(e)) {
+            return refuse(label, 'it is not an object: give "name", "title" and "exits"');
+        }
+        const name = text(e.name, 24);
+        if (!name || !IdRe.test(name)) {
+            return refuse(
+                label,
+                'its "name" is its id: 1 to 24 lower-case letters, digits or "-", not starting or ending with "-"'
+            );
+        }
+        if (seen.has(name)) {
+            return refuse(label, 'another room has the same "name"');
+        }
+        if (out.length >= exports.MaxPlaces) {
+            return refuse(label, `a board publishes at most ${exports.MaxPlaces} rooms`);
+        }
+        const title = text(e.title, 80);
+        if (!title) {
+            return refuse(label, 'it has no "title"');
+        }
+        if (undefined !== e.size && !isPair(e.size)) {
+            return refuse(label, 'its "size" is [ across, deep ] in metres: [ 20, 14 ]');
+        }
+        if (
+            undefined !== e.spots &&
+            (!_.isPlainObject(e.spots) ||
+                !Object.values(e.spots).every(isPair) ||
+                Buffer.byteLength(JSON.stringify(e.spots)) > exports.MaxSpotsBytes)
+        ) {
+            return refuse(
+                label,
+                'its "spots" are { "exit:east": [ 9, 0 ] }: where its doors stand, in metres'
+            );
+        }
+        const exits = undefined === e.exits ? [] : e.exits;
+        if (
+            !Array.isArray(exits) ||
+            exits.length > exports.MaxExits ||
+            !exits.every(x => _.isPlainObject(x) && text(x.name, 40) && _.isString(x.to))
+        ) {
+            return refuse(
+                label,
+                `its "exits" are [ { "name": "east", "to": "hall" } ], at most ${exports.MaxExits}`
+            );
+        }
+        const away = exits.find(x => !ids.has(x.to.trim()) || x.to.trim() === name);
+        if (away) {
+            return refuse(
+                label,
+                `its exit "${text(away.name, 40)}" leads to "${text(away.to, 40)}", which isn't another of the board's rooms`
+            );
+        }
+        let way = undefined;
+        if (undefined !== e.door) {
+            const doorName = _.isPlainObject(e.door) ? text(e.door.name, 40) : undefined;
+            if (!doorName) {
+                return refuse(label, 'its "door" is { "name": "the reading room" }');
+            }
+            if (door) {
+                return refuse(
+                    label,
+                    `only one room is the way in, and "${door}" already is`
+                );
+            }
+            door = name;
+            way = { name: doorName };
+        }
+        seen.add(name);
+        out.push({
+            name,
+            title,
+            description: text(e.description, 1000),
+            size: e.size,
+            spots: e.spots,
+            exits: exits.map(x => ({ name: text(x.name, 40), to: x.to.trim() })),
+            door: way,
+        });
+    });
+    if (out.length && !door) {
+        Log.warn(
+            'atProto.publishing.places: no room has a "door", so nobody can get into them; none published'
+        );
+        refused.push(
+            ...out.map(p => ({
+                entry: p.name,
+                reason: 'no room has a "door", the way in from the hub',
+            }))
+        );
+        return { places: [], refused };
+    }
+    return { places: out, refused };
+}
+
+//  A room's record
+function buildPlace(p, config = Config(), now = new Date()) {
+    return _.omitBy(
+        {
+            $type: placeTypes(nsidPrefix(config)).place,
+            title: p.title,
+            description: p.description,
+            size: p.size,
+            spots: p.spots,
+            exits: p.exits,
+            door: p.door,
+            createdAt: now.toISOString(),
+        },
+        _.isUndefined
+    );
+}
+
+//  Whether a published record says the same as |record|, but for its time
+const same = (published, record) =>
+    _.isEqual(
+        _.omit(_.get(published, 'value'), ['createdAt']),
+        _.omit(record, ['createdAt'])
+    );
+
+//  |fn| over |list| one at a time; cb(err)
+function series(list, fn, cb) {
+    const next = i =>
+        i >= list.length ? cb(null) : fn(list[i], err => (err ? cb(err) : next(i + 1)));
+    return next(0);
+}
+
+//
+//  Publish the rooms: write what is new or changed, delete what was taken
+//  off the list. Calls back with (err, { added, changed, kept, removed,
+//  refused }). Needs the account to allow the room record type: one
+//  connected before it was asked for is connected again first.
+//
+function publishPlaces(cb) {
+    const config = Config();
+    const Publishing = require('./publishing');
+    const Assets = require('./assets');
+    const account = Publishing.getBoardAccount();
+    if (!account) {
+        return setImmediate(() =>
+            cb(Errors.DoesNotExist('No board account is connected'))
+        );
+    }
+    const collection = placeTypes(nsidPrefix(config)).place;
+    if ((Publishing.missingPermissions(config) || []).includes(`repo:${collection}`)) {
+        return setImmediate(() =>
+            cb(
+                Errors.AccessDenied(
+                    "The board account doesn't allow publishing rooms yet: connect it again from the board account menu"
+                )
+            )
+        );
+    }
+    const wanted = places(config);
+    const result = {
+        added: [],
+        changed: [],
+        kept: [],
+        removed: [],
+        refused: wanted.refused,
+    };
+    return Assets.listAll(account.did, collection, (err, existing) => {
+        if (err) {
+            return cb(err);
+        }
+        const have = new Map(existing.map(r => [r.rkey, r]));
+        const listed = new Set(wanted.places.map(p => p.name));
+        const request = (nsid, params, done) =>
+            AtProtoOAuth.boardRequest(account.did, 'POST', nsid, params, done);
+        return series(
+            wanted.places,
+            (p, next) => {
+                const record = buildPlace(p, config);
+                const published = have.get(p.name);
+                if (published && same(published, record)) {
+                    result.kept.push(p.name);
+                    return next(null);
+                }
+                return request(
+                    'com.atproto.repo.putRecord',
+                    { repo: account.did, collection, rkey: p.name, record },
+                    err => {
+                        if (!err) {
+                            (published ? result.changed : result.added).push(p.name);
+                        }
+                        return next(err);
+                    }
+                );
+            },
+            err => {
+                if (err) {
+                    return cb(err);
+                }
+                return series(
+                    existing.filter(r => !listed.has(r.rkey)),
+                    (r, next) =>
+                        request(
+                            'com.atproto.repo.deleteRecord',
+                            { repo: account.did, collection, rkey: r.rkey },
+                            err => {
+                                if (!err) {
+                                    result.removed.push(r.rkey);
+                                }
+                                return next(err);
+                            }
+                        ),
+                    err => {
+                        if (err) {
+                            return cb(err);
+                        }
+                        Log.info(
+                            {
+                                added: result.added.length,
+                                changed: result.changed.length,
+                                kept: result.kept.length,
+                                removed: result.removed.length,
+                                refused: result.refused.length,
+                            },
+                            'Board rooms published'
+                        );
+                        return cb(null, result);
+                    }
+                );
+            }
+        );
+    });
+}

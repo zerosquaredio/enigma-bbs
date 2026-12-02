@@ -12,6 +12,7 @@ const Splash = require('./splash');
 const {
     recordTypes,
     objectTypes,
+    placeTypes,
     DefaultNsidPrefix,
     PostCollection,
     boardScope,
@@ -280,12 +281,16 @@ function publishMissing() {
 }
 
 //  What the account lacks that publishing art needs: all of it but the
-//  live objects' type, which an account connected before it was asked for
-//  may well not have, and which art doesn't use
+//  live objects' and rooms' types, which an account connected before they
+//  were asked for may well not have, and which art doesn't use
 function artMissing() {
-    const object = `repo:${objectTypes(nsidPrefix(Config())).object}`;
+    const prefix = nsidPrefix(Config());
+    const later = [
+        `repo:${objectTypes(prefix).object}`,
+        `repo:${placeTypes(prefix).place}`,
+    ];
     const missing = publishMissing();
-    return missing ? missing.filter(scope => scope !== object) : missing;
+    return missing ? missing.filter(scope => !later.includes(scope)) : missing;
 }
 
 function missingPermissions(config = Config()) {
@@ -977,10 +982,11 @@ let started = false;
 
 //
 //  Publish the board's art (assets.js), then its live objects (objects.js),
-//  as far as the account allows: the art also with none listed, so the last
-//  piece taken off the list is taken down (an account that never had any is
-//  only read); the objects after the programs they name, and only once the
-//  account allows them. Problems are logged; cb() when both are done.
+//  then its rooms (places.js), as far as the account allows: the art also
+//  with none listed, so the last piece taken off the list is taken down (an
+//  account that never had any is only read); the objects after the programs
+//  they name; objects and rooms only once the account allows them.
+//  Problems are logged; cb() when all are done.
 //
 function publishContent(cb) {
     let account = null;
@@ -996,9 +1002,23 @@ function publishContent(cb) {
         if (err) {
             Log.warn({ error: err.message }, 'Could not publish the board art');
         }
-        const object = `repo:${objectTypes(nsidPrefix(Config())).object}`;
-        if ((publishMissing() || [object]).includes(object)) {
-            return cb();
+        const prefix = nsidPrefix(Config());
+        const object = `repo:${objectTypes(prefix).object}`;
+        const place = `repo:${placeTypes(prefix).place}`;
+        const missing = publishMissing() || [object, place];
+        const rooms = () => {
+            if (missing.includes(place)) {
+                return cb();
+            }
+            return require('./places').publishPlaces(err => {
+                if (err) {
+                    Log.warn({ error: err.message }, 'Could not publish the board rooms');
+                }
+                return cb();
+            });
+        };
+        if (missing.includes(object)) {
+            return rooms();
         }
         return require('./objects').publishObjects(err => {
             if (err) {
@@ -1007,7 +1027,7 @@ function publishContent(cb) {
                     'Could not publish the board live objects'
                 );
             }
-            return cb();
+            return rooms();
         });
     });
 }

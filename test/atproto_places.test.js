@@ -1,0 +1,228 @@
+'use strict';
+
+const { strict: assert } = require('assert');
+const Database = require('better-sqlite3');
+const fs = require('fs');
+const os = require('os');
+const paths = require('path');
+
+const configModule = require('../core/config.js');
+const dbModule = require('../core/database.js');
+
+const call = (fn, ...args) =>
+    new Promise((resolve, reject) =>
+        fn(...args, (err, result) => (err ? reject(err) : resolve(result)))
+    );
+
+describe("AT publishing: the board's rooms", () => {
+    const Modules = [
+        '../core/web_util.js',
+        '../core/atproto/oauth_client.js',
+        '../core/atproto/admission/index.js',
+        '../core/atproto/splash.js',
+        '../core/atproto/publishing.js',
+        '../core/atproto/assets.js',
+        '../core/atproto/objects.js',
+        '../core/atproto/places.js',
+    ];
+    const PlaceType = 'nexus.cyberspace.dev.world.place';
+    let previousConfigGet;
+    let previousDb;
+    let AtProtoOAuth;
+    let Publishing;
+    let Places;
+    let saved;
+    let testConfig;
+    let root;
+    let repo;
+
+    const grant = scope =>
+        dbModule.dbs.atproto
+            .prepare(
+                'REPLACE INTO oauth_board_session (did, session_json, updated_timestamp) VALUES (?, ?, 1)'
+            )
+            .run(
+                'did:plc:board',
+                JSON.stringify({ tokenSet: { scope, access_token: 'secret' } })
+            );
+
+    before(() => {
+        previousConfigGet = configModule._pushTestConfig({});
+        configModule.get = () => testConfig;
+        previousDb = dbModule.dbs.atproto;
+        Modules.forEach(m => delete require.cache[require.resolve(m)]);
+        AtProtoOAuth = require('../core/atproto/oauth_client.js');
+        Publishing = require('../core/atproto/publishing.js');
+        Places = require('../core/atproto/places.js');
+        saved = Object.assign({}, AtProtoOAuth);
+    });
+
+    after(() => {
+        Object.assign(AtProtoOAuth, saved);
+        dbModule.dbs.atproto = previousDb;
+        Modules.forEach(m => delete require.cache[require.resolve(m)]);
+        configModule._popTestConfig(previousConfigGet);
+    });
+
+    beforeEach(async () => {
+        root = fs.mkdtempSync(paths.join(os.tmpdir(), 'enig-places-'));
+        testConfig = {
+            debug: { assertsEnabled: false },
+            general: { boardName: 'Cool BBS' },
+            paths: {
+                themes: paths.join(root, 'themes'),
+                art: paths.join(root, 'general'),
+            },
+            theme: { default: 'mytheme', preLogin: 'mytheme' },
+            atProto: {
+                enabled: true,
+                oauth: { clientMode: 'loopback' },
+                admission: { policy: ['open'] },
+                publishing: {
+                    enabled: true,
+                    listing: {},
+                    assets: [],
+                    objects: [],
+                    places: [],
+                },
+            },
+            contentServers: {
+                web: { domain: 'bbs.example.com', https: { enabled: true, port: 443 } },
+            },
+            loginServers: {},
+        };
+        const db = new Database(':memory:');
+        dbModule.initAtProtoDatabase(db);
+        dbModule.dbs.atproto = db;
+        Publishing._setStore(null);
+        repo = {};
+        AtProtoOAuth.boardRequest = (did, method, nsid, params, cb) => {
+            const at = (collection, rkey) => `at://${did}/${collection}/${rkey}`;
+            setImmediate(() => {
+                if ('com.atproto.repo.listRecords' === nsid) {
+                    const records = Object.entries(repo[params.collection] || {}).map(
+                        ([rkey, r]) => ({
+                            uri: at(params.collection, rkey),
+                            cid: 'c',
+                            value: r,
+                        })
+                    );
+                    return cb(null, { records });
+                }
+                if ('com.atproto.repo.putRecord' === nsid) {
+                    (repo[params.collection] = repo[params.collection] || {})[
+                        params.rkey
+                    ] = params.record;
+                    return cb(null, {
+                        uri: at(params.collection, params.rkey),
+                        cid: 'c',
+                    });
+                }
+                if ('com.atproto.repo.deleteRecord' === nsid) {
+                    delete (repo[params.collection] || {})[params.rkey];
+                    return cb(null, {});
+                }
+                return cb(null, {});
+            });
+        };
+        await call(Publishing.connectBoardAccount, {
+            did: 'did:plc:board',
+            handle: 'board.example',
+        });
+    });
+
+    afterEach(() => {
+        dbModule.dbs.atproto.close();
+        fs.rmSync(root, { recursive: true, force: true });
+    });
+
+    const reading = (more = {}) =>
+        Object.assign(
+            {
+                name: 'reading',
+                title: 'The Reading Room',
+                description: 'Shelves of old disks.',
+                size: [20, 14],
+                exits: [{ name: 'east', to: 'hall' }],
+                door: { name: 'the reading room' },
+            },
+            more
+        );
+    const hall = (more = {}) =>
+        Object.assign({ name: 'hall', title: 'The Hall', exits: [] }, more);
+
+    it('publishes each room, keyed by its id, the way in with its door', async () => {
+        testConfig.atProto.publishing.places = [reading(), hall()];
+        const result = await call(Places.publishPlaces);
+        assert.deepEqual(result.added, ['reading', 'hall']);
+        const r = repo[PlaceType].reading;
+        assert.equal(r.$type, PlaceType);
+        assert.equal(r.title, 'The Reading Room');
+        assert.equal(r.description, 'Shelves of old disks.');
+        assert.deepEqual(r.size, [20, 14]);
+        assert.deepEqual(r.exits, [{ name: 'east', to: 'hall' }]);
+        assert.deepEqual(r.door, { name: 'the reading room' });
+        assert.deepEqual(Object.keys(repo[PlaceType].hall).sort(), [
+            '$type',
+            'createdAt',
+            'exits',
+            'title',
+        ]);
+    });
+
+    it('writes a changed room again, leaves an unchanged one, and deletes one taken off the list', async () => {
+        testConfig.atProto.publishing.places = [reading(), hall()];
+        await call(Places.publishPlaces);
+        testConfig.atProto.publishing.places = [reading({ exits: [], title: 'Reading' })];
+        const result = await call(Places.publishPlaces);
+        assert.deepEqual(result.changed, ['reading']);
+        assert.deepEqual(result.removed, ['hall']);
+        const again = await call(Places.publishPlaces);
+        assert.deepEqual(again.kept, ['reading']);
+    });
+
+    it('refuses rooms it cannot publish as written, and publishes the rest', async () => {
+        testConfig.atProto.publishing.places = [
+            reading(),
+            hall({ name: 'Has Caps' }),
+            hall({ name: 'untitled', title: '' }),
+            hall({ name: 'odd', size: [20] }),
+            hall({ name: 'lost', exits: [{ name: 'out', to: 'entry' }] }),
+            hall({ name: 'second', door: { name: 'another way' } }),
+            hall({ name: 'spotty', spots: { 'exit:east': 'there' } }),
+            hall(),
+            hall(),
+        ];
+        const result = await call(Places.publishPlaces);
+        assert.deepEqual(result.added, ['reading', 'hall']);
+        const reasons = result.refused.map(r => `${r.entry}: ${r.reason}`).join('\n');
+        assert.match(reasons, /its "name" is its id/);
+        assert.match(reasons, /untitled: it has no "title"/);
+        assert.match(reasons, /odd: its "size"/);
+        assert.match(
+            reasons,
+            /lost: its exit "out" leads to "entry", which isn't another of the board's rooms/
+        );
+        assert.match(reasons, /second: only one room is the way in/);
+        assert.match(reasons, /spotty: its "spots"/);
+        assert.match(reasons, /hall: another room has the same "name"/);
+    });
+
+    it('publishes none without a way in', async () => {
+        testConfig.atProto.publishing.places = [hall()];
+        const result = await call(Places.publishPlaces);
+        assert.deepEqual(result.added, []);
+        assert.match(result.refused[0].reason, /no room has a "door"/);
+    });
+
+    it('needs the account to allow rooms, and asks to connect it again if not', async () => {
+        const { boardScope } = require('../core/atproto/const.js');
+        const all = boardScope().split(' ');
+        grant(all.filter(s => s !== `repo:${PlaceType}`).join(' '));
+        testConfig.atProto.publishing.places = [reading({ exits: [] })];
+        await assert.rejects(call(Places.publishPlaces), /connect it again/);
+        assert.deepEqual(Publishing.missingPermissions(), [`repo:${PlaceType}`]);
+        grant(all.join(' '));
+        assert.deepEqual((await call(Places.publishPlaces)).added, ['reading']);
+    });
+});

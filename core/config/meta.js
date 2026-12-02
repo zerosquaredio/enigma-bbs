@@ -1008,6 +1008,11 @@ module.exports = {
         description:
             "The board's live objects, published from its account for hubs that run them: each { name (its key: letters, digits, '.', '_', '~', '-'), title, program (a path to its .wasm module, itself published as a program under atProto.publishing.assets, or { sha256, did } for another account's), input (an object, at most 1 KB, given to the program: { name: 'Berlin' } for the weather, say), interval (seconds between updates, 600 if not given; a hub may make it longer) }. Public, the input too. Needs the board account to allow live objects: connect it again if it was connected before they were asked for.",
     },
+    'atProto.publishing.places': {
+        type: 'array',
+        description:
+            "The board's rooms, published from its account for hubs that let the board add rooms, which host them as places of their own behind one door: each { name (its id: 1 to 24 lower-case letters, digits or '-'), title, description, size ([ across, deep ] in metres), spots ({ 'exit:east': [ x, z ] }), exits ([ { name, to: another of these rooms' names } ]) }, and the one room that is the way in also door ({ name: the door's name in the hub's place }). Public. Needs the board account to allow rooms: connect it again if it was connected before they were asked for.",
+    },
     'atProto.publishing.models.maxBytes': {
         type: 'number',
         min: 1,

@@ -39,6 +39,12 @@ exports.objectTypes = (nsidPrefix = exports.DefaultNsidPrefix) => ({
     object: `${nsidPrefix}.object`,
 });
 
+//  The board's rooms, which a hub may host as places of its own (the hub's
+//  build_board_places.md): each a record of its own
+exports.placeTypes = (nsidPrefix = exports.DefaultNsidPrefix) => ({
+    place: `${nsidPrefix}.world.place`,
+});
+
 //
 //  A permission set: a Lexicon (type permission-set) naming record types,
 //  asked for as one permission, include:<its name>. It can only name types
@@ -82,6 +88,7 @@ exports.boardScope = (nsidPrefix = exports.DefaultNsidPrefix, permissionSet = nu
         `repo:${assets.item}`,
         `repo:${assets.catalogue}`,
         `repo:${exports.objectTypes(nsidPrefix).object}`,
+        `repo:${exports.placeTypes(nsidPrefix).place}`,
         'blob:*/*',
     ].join(' ');
 };
@@ -98,10 +105,11 @@ exports.permissionWords = (scope, nsidPrefix = exports.DefaultNsidPrefix) => {
         [`repo:${assets.catalogue}`]: 'its art',
         [`repo:${assets.view}`]: 'its view',
         [`repo:${exports.objectTypes(nsidPrefix).object}`]: 'its live objects',
+        [`repo:${exports.placeTypes(nsidPrefix).place}`]: 'its rooms',
         'blob:*/*': 'files for its art',
     };
     if (!words[scope] && scope.startsWith('include:')) {
-        return 'its listing, status, art and live objects';
+        return 'its listing, status, art, live objects and rooms';
     }
     return words[scope] || scope;
 };

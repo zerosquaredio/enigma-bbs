@@ -405,6 +405,7 @@ describe("AT publishing: the board's splash screen", () => {
                 'repo:nexus.cyberspace.dev.asset.item',
                 'repo:nexus.cyberspace.dev.asset.catalogue',
                 'repo:nexus.cyberspace.dev.object',
+                'repo:nexus.cyberspace.dev.world.place',
                 'blob:*/*',
             ]);
             const { boardScope } = require('../core/atproto/const.js');
@@ -432,7 +433,7 @@ describe("AT publishing: the board's splash screen", () => {
                 );
                 assert.equal(
                     permissionWords(`include:${Set}`),
-                    'its listing, status, art and live objects'
+                    'its listing, status, art, live objects and rooms'
                 );
                 //  a name that isn't one: each type by name, as without
                 assert.equal(

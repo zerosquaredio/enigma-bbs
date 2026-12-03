@@ -12,6 +12,22 @@ Available `config` entries:
 * `host`: Hostname or IP address to connect to.
 * `port`: Port to connect to. Defaults to the standard Telnet port of `23`.
 * `font`: A SyncTERM style font. Useful for example if you would like to connect form a "DOS" style BBS to an Amiga. See [the general art documentation on SyncTERM Style Fonts](../art/general.md).
+* `localEcho`: Set to `true` for a remote that expects its caller to echo what they type, as most MUDs do. A BBS caller's terminal doesn't echo, so without this they type blind. The bridge then echoes the caller's typing itself, except while the remote says it echoes (`WILL ECHO`), which MUDs do around a password prompt, so passwords stay hidden. The remote's echo negotiation is answered by the bridge and kept from the caller's own client. Defaults to `false`.
+
+### A MUD
+```hjson
+{
+    awakeMud: {
+        desc: AwakeMUD CE
+        module: telnet_bridge
+        config: {
+            host: mud.example.net
+            port: 4000
+            localEcho: true
+        }
+    }
+}
+```
 
 ### Example
 Below is an example `menu.hjson` entry that would connect to [Xibalba](https://xibalba.vip):

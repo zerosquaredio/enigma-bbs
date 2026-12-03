@@ -28,6 +28,9 @@ const { isTelnetBasedClient } = require('./telnet_iac.js');
         config: {
             host: somehost.net
             port: 23
+            //  optional: echo the caller's typing, for a remote that
+            //  expects its client to (a MUD). See createLocalEcho().
+            localEcho: true
         }
     }
 */
@@ -83,13 +86,158 @@ function bridgeNegotiationReply(commandCode, option) {
     }
 }
 
+//
+//  Local echo, for a remote that expects its caller to echo (a MUD).
+//
+//  A BBS caller's terminal never echoes what it types: the system it called
+//  does. Most MUDs expect the opposite, echoing nothing themselves except by
+//  saying WILL ECHO around a password prompt so the client stops. Through the
+//  bridge nobody echoes, and the caller types blind. With localEcho set, the
+//  bridge echoes the caller's typing while the remote is not echoing.
+//
+//  createLocalEcho() returns { input(buf) -> Buffer to echo, remoteEchoes }.
+//  Pure, so it can be tested without a socket. Telnet commands and escape
+//  sequences in the input (a Telnet caller's NAWS, a cursor key) are not
+//  echoed; Enter becomes CRLF; backspace or DEL erases only what was echoed
+//  on this line.
+//
+function createLocalEcho() {
+    let state = 'text';
+    let lastWasCR = false;
+    let column = 0;
+
+    const echo = {
+        remoteEchoes: false,
+        input(data) {
+            const out = [];
+            for (const b of data) {
+                const wasCR = lastWasCR;
+                lastWasCR = false;
+                switch (state) {
+                    case 'iac':
+                        if (b >= Commands.WILL && b <= Commands.DONT) {
+                            state = 'iacOption';
+                        } else if (b === Commands.SB) {
+                            state = 'sb';
+                        } else {
+                            state = 'text'; //  IAC IAC (a 0xFF), or a 2-byte command
+                        }
+                        continue;
+                    case 'iacOption':
+                        state = 'text';
+                        continue;
+                    case 'sb':
+                        if (b === Commands.IAC) {
+                            state = 'sbIac';
+                        }
+                        continue;
+                    case 'sbIac':
+                        state = b === Commands.SE ? 'text' : 'sb';
+                        continue;
+                    case 'esc':
+                        state = b === 0x5b || b === 0x4f ? 'csi' : 'text'; //  [ or O
+                        continue;
+                    case 'csi':
+                        if (b >= 0x40 && b <= 0x7e) {
+                            state = 'text';
+                        }
+                        continue;
+                }
+
+                if (b === Commands.IAC) {
+                    state = 'iac';
+                } else if (b === 0x1b) {
+                    state = 'esc';
+                } else if (b === 0x0d) {
+                    out.push(0x0d, 0x0a);
+                    column = 0;
+                    lastWasCR = true;
+                } else if (b === 0x0a) {
+                    if (!wasCR) {
+                        out.push(0x0d, 0x0a);
+                        column = 0;
+                    }
+                } else if (b === 0x08 || b === 0x7f) {
+                    if (column > 0) {
+                        out.push(0x08, 0x20, 0x08);
+                        column--;
+                    }
+                } else if (b >= 0x20) {
+                    out.push(b);
+                    column++;
+                }
+                //  anything else (a NUL, as in Telnet's CR NUL) isn't echoed
+            }
+            return echo.remoteEchoes ? Buffer.alloc(0) : Buffer.from(out);
+        },
+    };
+    return echo;
+}
+
+//
+//  For a Telnet or WebSocket caller with localEcho: take the remote's WILL and
+//  WONT ECHO out of the raw stream, so the caller's own client doesn't start
+//  echoing as well, and report them. Everything else passes untouched,
+//  escaped pairs included. A command split across chunks is held back until
+//  the rest arrives.
+//
+//  createEchoNegotiationFilter() returns filter(buf) -> { data, echo } where
+//  echo is the last of 'will' or 'wont' seen in this chunk, or null.
+//
+function createEchoNegotiationFilter() {
+    let held = Buffer.alloc(0);
+
+    return data => {
+        const buf = held.length ? Buffer.concat([held, data]) : data;
+        held = Buffer.alloc(0);
+        const out = [];
+        let echo = null;
+        let start = 0;
+
+        for (let i = 0; i < buf.length; i++) {
+            if (buf[i] !== Commands.IAC) {
+                continue;
+            }
+            if (i + 1 >= buf.length) {
+                out.push(buf.subarray(start, i));
+                held = Buffer.from(buf.subarray(i));
+                start = buf.length;
+                break;
+            }
+            const command = buf[i + 1];
+            if (command === Commands.WILL || command === Commands.WONT) {
+                if (i + 2 >= buf.length) {
+                    out.push(buf.subarray(start, i));
+                    held = Buffer.from(buf.subarray(i));
+                    start = buf.length;
+                    break;
+                }
+                if (buf[i + 2] === Options.ECHO) {
+                    out.push(buf.subarray(start, i));
+                    echo = command === Commands.WILL ? 'will' : 'wont';
+                    start = i + 3;
+                }
+                i += 2;
+            } else {
+                i += 1; //  IAC IAC, or any other command: leave it be
+            }
+        }
+        if (start < buf.length) {
+            out.push(buf.subarray(start));
+        }
+        return { data: Buffer.concat(out), echo };
+    };
+}
+
 class TelnetClientConnection extends EventEmitter {
-    constructor(client) {
+    constructor(client, options = {}) {
         super();
 
         this.client = client;
 
         this.dataHits = 0;
+
+        this.localEcho = options.localEcho ? createLocalEcho() : null;
     }
 
     updateActivity() {
@@ -143,6 +291,12 @@ class TelnetClientConnection extends EventEmitter {
                 //  writing to the raw socket does not. Either is correct for its
                 //  own path.
                 this.remote.write(data);
+                if (this.localEcho) {
+                    const echoed = this.localEcho.input(data);
+                    if (echoed.length) {
+                        this.client.term.passThroughWrite(echoed);
+                    }
+                }
             });
         });
 
@@ -170,10 +324,30 @@ class TelnetClientConnection extends EventEmitter {
     //  negotiation the bridge has always answered for itself.
     //
     _wirePassthrough() {
+        const filterEcho = this.localEcho ? createEchoNegotiationFilter() : null;
+
         this.bridgeConnection.on('data', data => {
             this.updateActivity();
 
-            this.client.term.passThroughWrite(data);
+            if (filterEcho) {
+                //  With localEcho the bridge, not the caller's client, keeps
+                //  track of who echoes, and answers the remote.
+                const { data: rest, echo } = filterEcho(data);
+                if (echo) {
+                    this.localEcho.remoteEchoes = 'will' === echo;
+                    this.bridgeConnection.write(
+                        TelnetSocket.commandBuffer(
+                            'will' === echo ? Commands.DO : Commands.DONT,
+                            Options.ECHO
+                        )
+                    );
+                }
+                if (rest.length) {
+                    this.client.term.passThroughWrite(rest);
+                }
+            } else {
+                this.client.term.passThroughWrite(data);
+            }
 
             //
             //  Wait for a terminal type request, and send it exactly once.
@@ -214,6 +388,20 @@ class TelnetClientConnection extends EventEmitter {
         [Commands.DO, Commands.DONT, Commands.WILL, Commands.WONT].forEach(code => {
             this.remote.on(CommandNames[code], answer);
         });
+
+        //  who echoes, for localEcho
+        if (this.localEcho) {
+            this.remote.on(CommandNames[Commands.WILL], command => {
+                if (Options.ECHO === command.option) {
+                    this.localEcho.remoteEchoes = true;
+                }
+            });
+            this.remote.on(CommandNames[Commands.WONT], command => {
+                if (Options.ECHO === command.option) {
+                    this.localEcho.remoteEchoes = false;
+                }
+            });
+        }
 
         //
         //  RFC 1091: having said WILL TTYPE above, the remote asks for the type
@@ -300,7 +488,9 @@ exports.getModule = class TelnetBridgeModule extends MenuModule {
                         `  Connecting to ${connectOpts.host}, please wait...\n  (Press ESC to cancel)\n`
                     );
 
-                    const telnetConnection = new TelnetClientConnection(self.client);
+                    const telnetConnection = new TelnetClientConnection(self.client, {
+                        localEcho: true === self.config.localEcho,
+                    });
 
                     const connectionKeyPressHandler = (ch, key) => {
                         if ('escape' === key.name) {
@@ -384,3 +574,5 @@ exports.getModule = class TelnetBridgeModule extends MenuModule {
 //
 exports.bridgeNegotiationReply = bridgeNegotiationReply;
 exports.TelnetClientConnection = TelnetClientConnection;
+exports.createLocalEcho = createLocalEcho;
+exports.createEchoNegotiationFilter = createEchoNegotiationFilter;

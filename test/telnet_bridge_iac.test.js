@@ -11,6 +11,8 @@ const {
 const {
     bridgeNegotiationReply,
     TelnetClientConnection,
+    createLocalEcho,
+    createEchoNegotiationFilter,
 } = require('../core/telnet_bridge.js');
 
 const hex = buf => [...buf].map(b => b.toString(16).padStart(2, '0')).join(' ');
@@ -231,6 +233,164 @@ describe('telnet_bridge IAC handling', () => {
                     done();
                 }, 60);
             });
+        });
+
+        //
+        //  A MUD: echoes nothing, except saying WILL ECHO around its password
+        //  prompt. With localEcho the bridge echoes for the caller meanwhile,
+        //  keeps the negotiation from the caller's client, and answers it.
+        //
+        it('echoes for a MUD, but not while it says WILL ECHO', done => {
+            const client = makeClient({ telnetBased: true });
+            let typed;
+            client.setTemporaryDirectDataHandler = handler => {
+                typed = handler;
+            };
+            const conn = new TelnetClientConnection(client, { localEcho: true });
+            conn.on('connected', () => {
+                setImmediate(() => {
+                    typed(Buffer.from('bob\r\n'));
+                    serverSocket.write(
+                        Buffer.from([
+                            ...Buffer.from('Password: '),
+                            Commands.IAC,
+                            Commands.WILL,
+                            Options.ECHO,
+                        ])
+                    );
+                    setTimeout(() => {
+                        typed(Buffer.from('secret\r\n'));
+                        serverSocket.write(
+                            Buffer.from([Commands.IAC, Commands.WONT, Options.ECHO])
+                        );
+                        setTimeout(() => {
+                            typed(Buffer.from('look\r'));
+                            setTimeout(() => {
+                                assert.equal(
+                                    client.received().toString('latin1'),
+                                    'bob\r\nPassword: look\r\n'
+                                );
+                                const toServer = Buffer.concat(serverReceived);
+                                assert.ok(
+                                    toServer.includes(
+                                        Buffer.from([
+                                            Commands.IAC,
+                                            Commands.DO,
+                                            Options.ECHO,
+                                        ])
+                                    ),
+                                    'answers WILL ECHO with DO'
+                                );
+                                assert.ok(
+                                    toServer.includes(
+                                        Buffer.from([
+                                            Commands.IAC,
+                                            Commands.DONT,
+                                            Options.ECHO,
+                                        ])
+                                    ),
+                                    'answers WONT ECHO with DONT'
+                                );
+                                assert.ok(toServer.includes(Buffer.from('secret\r\n')));
+                                conn.destroy();
+                                done();
+                            }, 60);
+                        }, 60);
+                    }, 60);
+                });
+            });
+            conn.connect({ host: '127.0.0.1', port: server.address().port });
+        });
+    });
+
+    describe('createLocalEcho()', () => {
+        it('echoes text, makes Enter a new line, and erases with backspace', () => {
+            const echo = createLocalEcho();
+            assert.equal(echo.input(Buffer.from('ab')).toString(), 'ab');
+            assert.equal(echo.input(Buffer.from([0x7f])).toString(), '\b \b');
+            assert.equal(echo.input(Buffer.from('c\r\n')).toString(), 'c\r\n');
+            //  nothing left on the line to erase
+            assert.equal(echo.input(Buffer.from([0x08])).length, 0);
+        });
+
+        it('treats CR NUL and a lone LF as one new line each', () => {
+            const echo = createLocalEcho();
+            assert.equal(echo.input(Buffer.from([0x61, 0x0d, 0x00])).toString(), 'a\r\n');
+            assert.equal(echo.input(Buffer.from('\n')).toString(), '\r\n');
+        });
+
+        it('does not echo Telnet commands or cursor keys', () => {
+            const echo = createLocalEcho();
+            const naws = [Commands.IAC, Commands.SB, Options.NAWS, 0, 80, 0, 24];
+            const got = echo.input(
+                Buffer.from([
+                    ...naws,
+                    Commands.IAC,
+                    Commands.SE,
+                    0x61,
+                    0x1b,
+                    0x5b,
+                    0x41, //  up arrow
+                    Commands.IAC,
+                    Commands.DO,
+                    Options.SGA,
+                    0x62,
+                ])
+            );
+            assert.equal(got.toString(), 'ab');
+        });
+
+        it('echoes nothing while the remote echoes', () => {
+            const echo = createLocalEcho();
+            echo.remoteEchoes = true;
+            assert.equal(echo.input(Buffer.from('hunter2\r')).length, 0);
+        });
+    });
+
+    describe('createEchoNegotiationFilter()', () => {
+        it('takes out WILL and WONT ECHO, and leaves the rest', () => {
+            const filter = createEchoNegotiationFilter();
+            const r = filter(
+                Buffer.from([
+                    0x41,
+                    Commands.IAC,
+                    Commands.IAC,
+                    Commands.IAC,
+                    Commands.WILL,
+                    Options.ECHO,
+                    Commands.IAC,
+                    Commands.DO,
+                    Options.SGA,
+                    0x42,
+                ])
+            );
+            assert.equal(r.echo, 'will');
+            assert.equal(
+                hex(r.data),
+                hex(
+                    Buffer.from([
+                        0x41,
+                        Commands.IAC,
+                        Commands.IAC,
+                        Commands.IAC,
+                        Commands.DO,
+                        Options.SGA,
+                        0x42,
+                    ])
+                )
+            );
+        });
+
+        it('holds back a command split across chunks', () => {
+            const filter = createEchoNegotiationFilter();
+            const a = filter(Buffer.from([0x41, Commands.IAC]));
+            assert.equal(hex(a.data), '41');
+            assert.equal(a.echo, null);
+            const b = filter(Buffer.from([Commands.WONT]));
+            assert.equal(b.data.length, 0);
+            const c = filter(Buffer.from([Options.ECHO, 0x42]));
+            assert.equal(c.echo, 'wont');
+            assert.equal(hex(c.data), '42');
         });
     });
 });

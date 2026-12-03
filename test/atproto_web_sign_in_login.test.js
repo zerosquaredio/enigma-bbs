@@ -91,6 +91,8 @@ describe('AT web sign-in: logging in', () => {
             testConfig = { atProto: { login: { secureConnectionsOnly: true } } };
             previousConfig = configModule._pushTestConfig(testConfig);
             configModule.get = () => testConfig;
+            //  places.js reads the settings through the get() it found on load
+            delete require.cache[require.resolve('../core/atproto/places.js')];
             delete require.cache[require.resolve('../core/atproto_web_sign_in.js')];
             Module = require('../core/atproto_web_sign_in.js').getModule;
         });
@@ -161,6 +163,94 @@ describe('AT web sign-in: logging in', () => {
             });
             menu.loginFailed(Errors.AccessDenied('disabled', ErrorReasons.Disabled));
             assert.deepEqual(menu.wentTo, ['loginAttemptAccountDisabled']);
+        });
+
+        describe('through a portal', () => {
+            const portalConfig = {
+                atProto: {
+                    login: { secureConnectionsOnly: true },
+                    publishing: {
+                        places: [
+                            {
+                                name: 'reading',
+                                portals: [
+                                    { name: 'mud', title: 'MUD', menu: 'awakeMud' },
+                                ],
+                            },
+                        ],
+                    },
+                },
+            };
+            let saved;
+            beforeEach(() => {
+                saved = testConfig;
+                testConfig = portalConfig;
+            });
+            afterEach(() => {
+                testConfig = saved;
+            });
+
+            //  a logged-in caller, recording where the menu stack goes
+            const loggedIn = ({ otp = false, gotoFails = false, config } = {}) => {
+                const menu = makeMenu({ config });
+                const went = [];
+                menu.client.user = {
+                    getProperty: name =>
+                        otp && 'auth_factor2_otp' === name ? 'googleAuth' : undefined,
+                    isRoot: () => false,
+                    //  no daily time limit applies (user_time.js)
+                    isAuthenticated: () => false,
+                };
+                menu.client.menuStack = {
+                    goto: (name, opts, cb) => {
+                        went.push(`goto ${name}`);
+                        return cb(gotoFails ? new Error('no access') : null);
+                    },
+                    returnTo: name => went.push(`returnTo ${name}`),
+                };
+                menu.nextMenu = cb => {
+                    went.push('next');
+                    return cb && cb(null);
+                };
+                return { menu, went };
+            };
+            const through = portal => ({ did: 'did:plc:alice', portal, viaHub: true });
+
+            it("goes straight to the portal's menu, coming back to the main menu", () => {
+                const { menu, went } = loggedIn();
+                menu.enterAfterLogin(through('mud'));
+                assert.deepEqual(went, ['goto awakeMud', 'returnTo mainMenu']);
+            });
+
+            it('comes back to config.portalReturn where set', () => {
+                const { menu, went } = loggedIn({ config: { portalReturn: 'home' } });
+                menu.enterAfterLogin(through('mud'));
+                assert.deepEqual(went, ['goto awakeMud', 'returnTo home']);
+            });
+
+            it('goes the usual way for a portal with no menu, or none at all', () => {
+                for (const identity of [
+                    through('other'),
+                    through(null),
+                    { did: 'did:plc:alice', portal: 'mud' }, //  not from the hub
+                ]) {
+                    const { menu, went } = loggedIn();
+                    menu.enterAfterLogin(identity);
+                    assert.deepEqual(went, ['next']);
+                }
+            });
+
+            it('goes the usual way for someone with a second factor to give', () => {
+                const { menu, went } = loggedIn({ otp: true });
+                menu.enterAfterLogin(through('mud'));
+                assert.deepEqual(went, ['next']);
+            });
+
+            it("goes the usual way when the portal's menu won't take them", () => {
+                const { menu, went } = loggedIn({ gotoFails: true });
+                menu.enterAfterLogin(through('mud'));
+                assert.deepEqual(went, ['goto awakeMud', 'next']);
+            });
         });
 
         it('falls back for an unknown account when there is nowhere to link or apply', () => {

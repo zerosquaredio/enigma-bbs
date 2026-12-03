@@ -104,6 +104,7 @@ describe('Sign-on from the hub', () => {
         assert.deepEqual(who, {
             did: 'did:plc:alice',
             handle: 'alice.test',
+            portal: null,
             viaHub: true,
         });
         assert.equal(asked.length, 1);
@@ -115,6 +116,15 @@ describe('Sign-on from the hub', () => {
             bbs: 'coolbbs',
             ticket: Ticket,
         });
+    });
+
+    it('carries the portal they came through, if the hub names a good one', async () => {
+        hubSays(200, { did: 'did:plc:alice', handle: 'alice.test', portal: 'awake mud' });
+        assert.equal((await lookUp(HubSignOn, headers())).portal, 'awake mud');
+        hubSays(200, { did: 'did:plc:alice', handle: 'alice.test', portal: 'Bad!' });
+        assert.equal((await lookUp(HubSignOn, headers())).portal, null);
+        hubSays(200, { did: 'did:plc:alice', handle: 'alice.test', portal: 7 });
+        assert.equal((await lookUp(HubSignOn, headers())).portal, null);
     });
 
     it("takes no ticket on a connection from another site's page", async () => {
@@ -143,6 +153,7 @@ describe('Sign-on from the hub', () => {
         assert.deepEqual(await lookUp(HubSignOn, headers()), {
             did: 'did:plc:alice',
             handle: null,
+            portal: null,
             viaHub: true,
         });
         HubSignOn._setFetch(() => Promise.reject(new Error('down')));

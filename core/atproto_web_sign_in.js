@@ -6,6 +6,9 @@ const { MenuModule } = require('./menu_module.js');
 const AtProtoLoginModule = require('./atproto_login.js').getModule;
 const { gotoAccountStateMenu } = require('./atproto_login.js');
 const Config = require('./config.js').get;
+const UserTime = require('./user_time.js');
+const UserProps = require('./user_property.js');
+const { portalMenu } = require('./atproto/places.js');
 
 //  deps
 const _ = require('lodash');
@@ -26,8 +29,15 @@ exports.moduleInfo = {
 //  config.fallback (the login matrix) to log in as usual.
 //
 //  config: as for the AT login menu (linkAccount, newUserApplication,
-//  tooNodeMenu, inactive, ...), plus fallback. Art is optional (e.g. the
-//  CONNECT screen); the menu has no views.
+//  tooNodeMenu, inactive, ...), plus fallback, and portalReturn (default
+//  mainMenu, below). Art is optional (e.g. the CONNECT screen); the menu has
+//  no views.
+//
+//  Someone the hub signed on through a portal on its map whose entry in
+//  atProto.publishing.places names a menu (the MUD trial) goes straight
+//  there, past the usual login sequence, and leaving it comes back to
+//  config.portalReturn. Someone with a second factor to give goes the usual
+//  way, as does anyone that menu won't take: the door is one choice away.
 //
 
 exports.getModule = class AtProtoWebSignInModule extends AtProtoLoginModule {
@@ -58,6 +68,33 @@ exports.getModule = class AtProtoWebSignInModule extends AtProtoLoginModule {
         }
 
         return super.initSequence();
+    }
+
+    //  Logged in: through a portal, to its menu; otherwise as AT login does
+    enterAfterLogin(identity) {
+        const menu = identity && identity.viaHub ? portalMenu(identity.portal) : null;
+        if (!menu || this.client.user.getProperty(UserProps.AuthFactor2OTP)) {
+            return super.enterAfterLogin(identity);
+        }
+        if (!UserTime.admitSession(this.client)) {
+            return;
+        }
+        const back = _.get(this, 'menuConfig.config.portalReturn', 'mainMenu');
+        this.client.log.info(
+            { did: identity.did, portal: identity.portal, menu },
+            'Web sign-in: through a portal'
+        );
+        return this.client.menuStack.goto(menu, {}, err => {
+            if (err) {
+                this.client.log.info(
+                    { menu, error: err.message },
+                    'Web sign-in: the portal menu did not open; the usual way in'
+                );
+                return super.enterAfterLogin(identity);
+            }
+            //  leaving the portal's menu comes back here
+            this.client.menuStack.returnTo(back);
+        });
     }
 
     //  No views, so none of AT login's

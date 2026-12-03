@@ -239,6 +239,30 @@ describe("AT publishing: the board's rooms", () => {
         assert.match(result.refused[0].reason, /its "portals"/);
     });
 
+    it("keeps a portal's menu on the board, and finds it by the portal's name", async () => {
+        testConfig.atProto.publishing.places = [
+            reading({
+                portals: [
+                    { name: 'mud', title: 'The Old MUD', menu: 'oldMud' },
+                    { name: 'plain', title: 'No menu' },
+                ],
+            }),
+            hall({ portals: [{ name: 'odd', title: 'x', menu: 'no spaces allowed' }] }),
+        ];
+        const result = await call(Places.publishPlaces);
+        assert.deepEqual(result.added, ['reading']);
+        assert.deepEqual(repo[PlaceType].reading.portals, [
+            { name: 'mud', title: 'The Old MUD' },
+            { name: 'plain', title: 'No menu' },
+        ]);
+        assert.match(result.refused[0].reason, /its "portals"/);
+        assert.equal(Places.portalMenu('mud', testConfig), 'oldMud');
+        assert.equal(Places.portalMenu('plain', testConfig), null);
+        assert.equal(Places.portalMenu('odd', testConfig), null);
+        assert.equal(Places.portalMenu('nowhere', testConfig), null);
+        assert.equal(Places.portalMenu(null, testConfig), null);
+    });
+
     it('publishes none without a way in', async () => {
         testConfig.atProto.publishing.places = [hall()];
         const result = await call(Places.publishPlaces);

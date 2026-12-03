@@ -102,6 +102,29 @@ module.exports = class MenuStack {
         );
     }
 
+    //
+    //  Put |name| beneath the menu on top, without loading or showing it:
+    //  leaving the top menu (prev()) goes there, as to any menu below. For a
+    //  caller who starts in a menu reached from another (a portal straight
+    //  into a door, core/atproto_web_sign_in.js).
+    //
+    returnTo(name) {
+        const top = this.pop();
+        assert(top, 'Empty menu stack!');
+        this.push({
+            name,
+            //  never entered, so nothing to leave or save
+            instance: {
+                menuConfig: { config: { menuFlags: [] } },
+                leave: () => {},
+                getSaveState: () => undefined,
+            },
+            menuFlags: [],
+            left: true,
+        });
+        this.push(top);
+    }
+
     goto(name, options, cb) {
         if (!cb && _.isFunction(options)) {
             cb = options;

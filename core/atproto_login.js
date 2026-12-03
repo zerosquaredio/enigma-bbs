@@ -425,14 +425,19 @@ exports.getModule = class AtProtoLoginModule extends MenuModule {
                 }
                 return this.loginFailed(err);
             }
-            return require('./system_menu_method.js').enterOrKick(this, err => {
-                if (err) {
-                    this.client.log.warn(
-                        { error: err.message },
-                        'AT login: could not continue after login'
-                    );
-                }
-            });
+            return this.enterAfterLogin(identity);
+        });
+    }
+
+    //  Logged in as |identity|'s user: on to the board, as a login does
+    enterAfterLogin() {
+        return require('./system_menu_method.js').enterOrKick(this, err => {
+            if (err) {
+                this.client.log.warn(
+                    { error: err.message },
+                    'AT login: could not continue after login'
+                );
+            }
         });
     }
 

@@ -29,10 +29,13 @@ exports.publishPlaces = publishPlaces;
 exports.MaxPlaces = 50;
 exports.MaxExits = 10;
 exports.MaxSpotsBytes = 2048;
+exports.portalMenu = portalMenu;
 
 //  as the hub's own place ids
 const IdRe = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 const MaxSide = 500;
+//  a portal's menu: the name of an entry in menu.hjson
+const MenuNameRe = /^[A-Za-z0-9_.-]{1,64}$/;
 
 function nsidPrefix(config) {
     return _.get(config, 'atProto.publishing.nsidPrefix', DefaultNsidPrefix);
@@ -158,13 +161,15 @@ function places(config) {
                 x =>
                     _.isPlainObject(x) &&
                     /^[a-z0-9][a-z0-9 -]{0,23}$/.test(text(x.name, 24) || '') &&
-                    text(x.title, 60)
+                    text(x.title, 60) &&
+                    (undefined === x.menu ||
+                        (_.isString(x.menu) && MenuNameRe.test(x.menu)))
             ) ||
             new Set(portals.map(x => text(x.name, 24))).size !== portals.length
         ) {
             return refuse(
                 label,
-                'its "portals" are up to 5 [ { "name": "mud", "title": "The Old MUD", "description": ... } ], each name its own'
+                'its "portals" are up to 5 [ { "name": "mud", "title": "The Old MUD", "description": ..., "menu": "oldMud" } ], each name its own (menu, optional, names a menu)'
             );
         }
         let way = undefined;
@@ -192,6 +197,8 @@ function places(config) {
             exits: exits.map(x => ({ name: text(x.name, 40), to: x.to.trim() })),
             door: way,
             enter,
+            //  a portal's menu stays on the board (portalMenu()), and isn't
+            //  published
             portals: portals.length
                 ? portals.map(x =>
                       _.omitBy(
@@ -219,6 +226,34 @@ function places(config) {
         return { places: [], refused };
     }
     return { places: out, refused };
+}
+
+//
+//  The menu a portal named |name| goes to: its "menu" in
+//  atProto.publishing.places, or null. Someone the hub signs on through
+//  that portal (core/atproto/hub_sign_on.js) starts there, not in the
+//  usual first menu.
+//
+function portalMenu(name, config = Config()) {
+    if (!_.isString(name) || !name) {
+        return null;
+    }
+    const given = _.get(config, 'atProto.publishing.places');
+    for (const room of Array.isArray(given) ? given : []) {
+        for (const portal of _.isPlainObject(room) && Array.isArray(room.portals)
+            ? room.portals
+            : []) {
+            if (
+                _.isPlainObject(portal) &&
+                text(portal.name, 24) === name &&
+                _.isString(portal.menu) &&
+                MenuNameRe.test(portal.menu)
+            ) {
+                return portal.menu;
+            }
+        }
+    }
+    return null;
 }
 
 //  A room's record

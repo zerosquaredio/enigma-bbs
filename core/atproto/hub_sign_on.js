@@ -10,7 +10,9 @@
 //  puts it in a cookie, hub_signon, on the board's address at the hub,
 //  which the hub serves. enig-term's WebSocket connection carries it here,
 //  down the tunnel. The board sends it back to the hub with its tunnel
-//  token and learns whom it is for: { did, handle }. That identity then
+//  token and learns whom it is for: { did, handle }, and the portal on
+//  the hub's map they came through, if any (atProto.publishing.places;
+//  its menu is where they start). That identity then
 //  goes the way of a web sign-in (core/atproto_web_sign_in.js): the user
 //  linked to it is logged in, and someone with none links an account or
 //  applies, as for AT login.
@@ -53,6 +55,8 @@ let fetchImpl = (...args) => fetch(...args);
 const RequestTimeoutMs = 10 * 1000;
 const TicketRe = /^[A-Za-z0-9_-]{43}$/;
 const DidRe = /^did:(plc|web):[a-zA-Z0-9._:%-]{1,200}$/;
+//  as a portal's name in atProto.publishing.places
+const PortalRe = /^[a-z0-9][a-z0-9 -]{0,23}$/;
 
 //  On here, and the hub settings complete: the hub must be told (presence
 //  reports), and asked (with the token)
@@ -147,6 +151,7 @@ function identityForConnection(headers, cb) {
                 }
                 const did = _.get(answer, 'did');
                 const handle = _.get(answer, 'handle');
+                const portal = _.get(answer, 'portal');
                 if (!_.isString(did) || !DidRe.test(did)) {
                     Log.warn('Hub sign-on: the hub answered with no DID');
                     return cb(null, null);
@@ -155,6 +160,7 @@ function identityForConnection(headers, cb) {
                 return cb(null, {
                     did,
                     handle: _.isString(handle) && handle ? handle : null,
+                    portal: _.isString(portal) && PortalRe.test(portal) ? portal : null,
                     viaHub: true,
                 });
             }),

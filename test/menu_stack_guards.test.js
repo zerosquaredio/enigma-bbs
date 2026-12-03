@@ -681,4 +681,43 @@ describe('MenuStack navigation guards', function () {
             });
         });
     });
+
+    //  A caller who starts in a menu reached from another (a portal
+    //  straight into a door): the menu beneath is put there unseen, and
+    //  leaving goes to it
+    describe('returnTo()', () => {
+        it('puts a menu beneath the top one without showing it; prev() goes there', done => {
+            const counters = makeCounters();
+            fakeModules.login = defineMenu(counters, 'login');
+            fakeModules.mainMenu = defineMenu(counters, 'mainMenu');
+            fakeModules.door = defineMenu(counters, 'door');
+            const client = makeClient({
+                login: menuConfig('login'),
+                mainMenu: menuConfig('mainMenu'),
+                door: menuConfig('door'),
+            });
+            client.menuStack.goto('login', err => {
+                assert.ifError(err);
+                client.menuStack.goto('door', err => {
+                    assert.ifError(err);
+                    client.menuStack.returnTo('mainMenu');
+                    assert.deepEqual(
+                        client.menuStack.stack.map(e => e.name),
+                        ['login', 'mainMenu', 'door']
+                    );
+                    assert.equal(counters.created.mainMenu, undefined, 'not shown yet');
+                    assert.equal(client.menuStack.top().name, 'door');
+                    settle(() => {
+                        client.menuStack.prev(err => {
+                            assert.ifError(err);
+                            assert.equal(client.menuStack.top().name, 'mainMenu');
+                            assert.equal(counters.entered.mainMenu, 1);
+                            assert.equal(counters.left.door, 1);
+                            return done();
+                        });
+                    });
+                });
+            });
+        });
+    });
 });

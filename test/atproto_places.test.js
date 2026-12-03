@@ -243,7 +243,12 @@ describe("AT publishing: the board's rooms", () => {
         testConfig.atProto.publishing.places = [
             reading({
                 portals: [
-                    { name: 'mud', title: 'The Old MUD', menu: 'oldMud' },
+                    {
+                        name: 'mud',
+                        title: 'The Old MUD',
+                        menu: 'oldMud',
+                        outsiders: 'join',
+                    },
                     { name: 'plain', title: 'No menu' },
                 ],
             }),
@@ -252,7 +257,7 @@ describe("AT publishing: the board's rooms", () => {
         const result = await call(Places.publishPlaces);
         assert.deepEqual(result.added, ['reading']);
         assert.deepEqual(repo[PlaceType].reading.portals, [
-            { name: 'mud', title: 'The Old MUD' },
+            { name: 'mud', title: 'The Old MUD', outsiders: 'join' },
             { name: 'plain', title: 'No menu' },
         ]);
         assert.match(result.refused[0].reason, /its "portals"/);
@@ -261,6 +266,14 @@ describe("AT publishing: the board's rooms", () => {
         assert.equal(Places.portalMenu('odd', testConfig), null);
         assert.equal(Places.portalMenu('nowhere', testConfig), null);
         assert.equal(Places.portalMenu(null, testConfig), null);
+
+        //  outsiders is "join" or "refuse", nothing else
+        testConfig.atProto.publishing.places = [
+            reading({ portals: [{ name: 'mud', title: 'x', outsiders: 'maybe' }] }),
+            hall(),
+        ];
+        const odd = await call(Places.publishPlaces);
+        assert.match(odd.refused[0].reason, /its "portals"/);
     });
 
     it('publishes none without a way in', async () => {

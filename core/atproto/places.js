@@ -163,13 +163,14 @@ function places(config) {
                     /^[a-z0-9][a-z0-9 -]{0,23}$/.test(text(x.name, 24) || '') &&
                     text(x.title, 60) &&
                     (undefined === x.menu ||
-                        (_.isString(x.menu) && MenuNameRe.test(x.menu)))
+                        (_.isString(x.menu) && MenuNameRe.test(x.menu))) &&
+                    [undefined, 'join', 'refuse'].includes(x.outsiders)
             ) ||
             new Set(portals.map(x => text(x.name, 24))).size !== portals.length
         ) {
             return refuse(
                 label,
-                'its "portals" are up to 5 [ { "name": "mud", "title": "The Old MUD", "description": ..., "menu": "oldMud" } ], each name its own (menu, optional, names a menu)'
+                'its "portals" are up to 5 [ { "name": "mud", "title": "The Old MUD", "description": ..., "menu": "oldMud", "outsiders": "join" } ], each name its own (menu, optional, names a menu; outsiders, optional, "join" or "refuse")'
             );
         }
         let way = undefined;
@@ -206,6 +207,9 @@ function places(config) {
                               name: text(x.name, 24),
                               title: text(x.title, 60),
                               description: text(x.description, 300),
+                              //  someone the room keeps out: shown the
+                              //  board's front door, or only told no
+                              outsiders: x.outsiders,
                           },
                           _.isUndefined
                       )

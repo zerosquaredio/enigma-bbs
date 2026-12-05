@@ -80,7 +80,7 @@ With `atProto.enabled` off (the default), nothing AT related is loaded: the OAut
 | `atProto.publishing.splash.art` | Array. The [splash screen](#its-splash-screen) offered to the board's hub: ANSI art names, tried in order in the pre-login theme and the general art directory, or paths to `.ans` files. | `[ "CONNECT", "MATRIX" ]` |
 | `atProto.publishing.minPostIntervalSeconds` | Number. At most one announcement this often. | `60` |
 | `atProto.publishing.postLangs` | Array. Languages announcements are written in. | `["en"]` |
-| `atProto.publishing.nsidPrefix` | String. Prefix of the published record names. | `nexus.cyberspace.dev` |
+| `atProto.publishing.nsidPrefix` | String. Prefix of the published record names: `nexus.cyberspace`, the final ones; `nexus.cyberspace.dev` for the drafts, in development. | `nexus.cyberspace` |
 | `atProto.publishing.permissionSet` | String. A permission set to ask the board account for in place of each record type by name; see *Record names* below. Changing it means connecting the account again. | (none) |
 | `atProto.hub.url`, `atProto.hub.name`, `atProto.hub.token` | Strings. The hub the board runs behind, its name there and its token, for [presence on the hub](#presence-on-the-hub). | (empty) |
 | `atProto.hub.presence.enabled` | Boolean. Tell the hub which members are on, for those who chose to be shown. | `false` |
@@ -403,9 +403,11 @@ Objects need the board account to allow them. An account connected before they w
 
 Posts are plain text, up to 300 characters, with web links made clickable, and at most one per `minPostIntervalSeconds`. They are public and effectively permanent: Bluesky honors deletes, but copies may persist.
 
-**Record names.** The listing and status are custom AT records, which the Bluesky app ignores. While their layout is a draft they are named under `nexus.cyberspace.dev` (`nexus.cyberspace.dev.leaf.listing`, `.leaf.status`); `atProto.publishing.nsidPrefix` changes the prefix once the layout is final. Published names are permanent.
+**Record names.** The listing, status, art, live objects and rooms are custom AT records, which the Bluesky app ignores, named under `nexus.cyberspace` (`nexus.cyberspace.leaf.listing`, `.leaf.status`, `.asset.item`, `.asset.catalogue`, `.world.object`, `.world.place`). Their schemas are published by the Cyberspace project and are permanent. `atProto.publishing.nsidPrefix` set to `nexus.cyberspace.dev` gives the draft names and shapes instead, for development.
 
-**Permission sets (trial).** By default the board account is asked for each record type by name, so a new type means connecting the account again. With `atProto.publishing.permissionSet` set to a permission set, such as `nexus.cyberspace.dev.authBoard`, it's asked for that set instead (with posts and files beside it, which a set can't carry), and record types added to the set later are allowed within a day, without connecting again. Whether account hosts honour sets is being tried; leave it unset unless you're part of the trial.
+**Moving a board from the draft names.** A board connected before the names were final (5 December 2026) published under `nexus.cyberspace.dev`. To move it: stop the board, set `nsidPrefix` to `nexus.cyberspace` (or remove it) and take out any `permissionSet`, run `./oputil.js atproto drop-drafts` (`--dry-run` first counts them) to delete the draft records while the old approval still allows it, start the board, and connect its account again from **BA**.
+
+**Permission sets.** The board account is asked for the framework's permission set, `nexus.cyberspace.authBoard` (shown as "Publish this BBS to Cyberspace hubs"), with posts and files beside it, which a set can't carry. Record types added to the set later are allowed within a day, without connecting again. `atProto.publishing.permissionSet` names another set; on the draft names, without one, each record type is asked for by name.
 
 ## Behind a Proxy, Tunnel or Hub
 A board often isn't reached at its own address: it sits behind a reverse proxy (nginx, Caddy), a tunnel (Cloudflare Tunnel, ngrok, frp), or a hub that carries boards on home connections. AT login, web sign-in and the board's listing need to know the address callers actually use, and that their connections arrived over `https`:

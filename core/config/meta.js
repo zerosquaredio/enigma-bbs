@@ -993,12 +993,12 @@ module.exports = {
     'atProto.publishing.nsidPrefix': {
         type: 'string',
         description:
-            'Prefix of the published record type names: nexus.cyberspace.dev while the record shapes are drafts. Published names are permanent.',
+            'Prefix of the published record type names: nexus.cyberspace.dev while the record shapes are drafts; nexus.cyberspace for the final names, with a type still a draft keeping its draft name. Published names are permanent.',
     },
     'atProto.publishing.permissionSet': {
         type: 'string',
         description:
-            'A permission set to ask the board account for in place of each record type by name, such as nexus.cyberspace.dev.authBoard. Types added to the set later are allowed without connecting again. Changing it means connecting the account again.',
+            'A permission set to ask the board account for in place of each record type by name, such as nexus.cyberspace.dev.authBoard. On the final names (nsidPrefix nexus.cyberspace) it is nexus.cyberspace.authBoard unless set. Types added to the set later are allowed without connecting again. Changing it means connecting the account again.',
     },
     'atProto.publishing.minPostIntervalSeconds': {
         type: 'number',

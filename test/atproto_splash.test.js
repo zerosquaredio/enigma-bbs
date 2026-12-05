@@ -458,6 +458,67 @@ describe("AT publishing: the board's splash screen", () => {
                 assert.deepEqual(Publishing.missingPermissions(), ['blob:*/*']);
             });
         });
+
+        describe('on the final names', () => {
+            const Final = 'nexus.cyberspace';
+            const Set = 'nexus.cyberspace.authBoard';
+            beforeEach(() => {
+                testConfig.atProto.publishing.nsidPrefix = Final;
+            });
+            afterEach(() => {
+                testConfig.atProto.publishing.nsidPrefix = 'nexus.cyberspace.dev';
+            });
+
+            it('names each type finally, live objects in the world group, the view still a draft', () => {
+                const {
+                    recordTypes,
+                    assetTypes,
+                    objectTypes,
+                    placeTypes,
+                } = require('../core/atproto/const.js');
+                assert.deepEqual(recordTypes(Final), {
+                    listing: 'nexus.cyberspace.leaf.listing',
+                    status: 'nexus.cyberspace.leaf.status',
+                });
+                assert.deepEqual(assetTypes(Final), {
+                    item: 'nexus.cyberspace.asset.item',
+                    catalogue: 'nexus.cyberspace.asset.catalogue',
+                    view: 'nexus.cyberspace.dev.asset.view',
+                });
+                assert.equal(objectTypes(Final).object, 'nexus.cyberspace.world.object');
+                assert.equal(placeTypes(Final).place, 'nexus.cyberspace.world.place');
+                //  the drafts stay as they were
+                assert.equal(objectTypes().object, 'nexus.cyberspace.dev.object');
+                assert.equal(objectTypes('x.test').object, 'x.test.object');
+            });
+
+            it("asks for the framework's set unless another is named", async () => {
+                const AtProtoOAuth = require('../core/atproto/oauth_client.js');
+                assert.equal(
+                    AtProtoOAuth.clientScope(testConfig),
+                    `atproto include:${Set} repo:app.bsky.feed.post blob:*/*`
+                );
+                await call(Publishing.connectBoardAccount, Board);
+                grant(`atproto include:${Set} repo:app.bsky.feed.post blob:*/*`);
+                assert.deepEqual(Publishing.missingPermissions(), []);
+                grant(
+                    'atproto repo?collection=nexus.cyberspace.leaf.listing&collection=nexus.cyberspace.leaf.status repo:app.bsky.feed.post blob:*/*'
+                );
+                assert.deepEqual(Publishing.missingPermissions(), [], 'the set, as the types it names');
+            });
+
+            it("doesn't take the draft names' grant for the final set", async () => {
+                await call(Publishing.connectBoardAccount, Board);
+                grant(
+                    'atproto repo?collection=nexus.cyberspace.dev.leaf.listing&collection=nexus.cyberspace.dev.leaf.status repo:app.bsky.feed.post blob:*/*'
+                );
+                assert.deepEqual(Publishing.missingPermissions(), [`include:${Set}`]);
+                grant(
+                    'atproto repo:nexus.cyberspace.dev.leaf.listing repo:app.bsky.feed.post blob:*/*'
+                );
+                assert.deepEqual(Publishing.missingPermissions(), [`include:${Set}`]);
+            });
+        });
     });
 
     describe('the emblem', () => {

@@ -15,34 +15,51 @@ exports.OAuthScope = 'atproto';
 //  Record types are named under |nsidPrefix| (atProto.publishing.nsidPrefix):
 //  "nexus.cyberspace.dev" while the record shapes are drafts, the real
 //  "nexus.cyberspace" once they are final, since published names are
-//  permanent.
+//  permanent. On the final prefix each type has its final name (the hub's
+//  record_names.md, decision 1), and a type still a draft keeps its draft
+//  name; on any other prefix, every type is named under it as a draft.
 //
 exports.DefaultNsidPrefix = 'nexus.cyberspace.dev';
+exports.FinalNsidPrefix = 'nexus.cyberspace';
+exports.DraftNsidPrefix = 'nexus.cyberspace.dev';
 exports.PostCollection = 'app.bsky.feed.post';
 
+exports.isFinal = nsidPrefix => exports.FinalNsidPrefix === nsidPrefix;
+
+//  A type's name: |draft| under a draft prefix, |final| (or, while it is
+//  still a draft, |draft| under the draft prefix) under the final one
+function named(nsidPrefix, draft, final) {
+    if (!exports.isFinal(nsidPrefix)) {
+        return `${nsidPrefix}.${draft}`;
+    }
+    return final ? `${nsidPrefix}.${final}` : `${exports.DraftNsidPrefix}.${draft}`;
+}
+
 exports.recordTypes = (nsidPrefix = exports.DefaultNsidPrefix) => ({
-    listing: `${nsidPrefix}.leaf.listing`,
-    status: `${nsidPrefix}.leaf.status`,
+    listing: named(nsidPrefix, 'leaf.listing', 'leaf.listing'),
+    status: named(nsidPrefix, 'leaf.status', 'leaf.status'),
 });
 
 //  The board's art, as assets (assets spec §3): each piece, a catalogue of
 //  them, and the board's view
 exports.assetTypes = (nsidPrefix = exports.DefaultNsidPrefix) => ({
-    item: `${nsidPrefix}.asset.item`,
-    catalogue: `${nsidPrefix}.asset.catalogue`,
-    view: `${nsidPrefix}.asset.view`,
+    item: named(nsidPrefix, 'asset.item', 'asset.item'),
+    catalogue: named(nsidPrefix, 'asset.catalogue', 'asset.catalogue'),
+    //  a draft until a view is built (record_names.md §5)
+    view: named(nsidPrefix, 'asset.view', null),
 });
 
 //  The board's live objects (compute spec; build spec of the live object
 //  slice, §3): each a record of its own, naming a program and its input
 exports.objectTypes = (nsidPrefix = exports.DefaultNsidPrefix) => ({
-    object: `${nsidPrefix}.object`,
+    //  in the world group once final (record_names.md, decision 1)
+    object: named(nsidPrefix, 'object', 'world.object'),
 });
 
 //  The board's rooms, which a hub may host as places of its own (the hub's
 //  build_board_places.md): each a record of its own
 exports.placeTypes = (nsidPrefix = exports.DefaultNsidPrefix) => ({
-    place: `${nsidPrefix}.world.place`,
+    place: named(nsidPrefix, 'world.place', 'world.place'),
 });
 
 //
@@ -57,6 +74,16 @@ exports.isPermissionSet = name =>
 
 //  The group a permission set may name types in: its name less the last part
 exports.permissionSetGroup = name => name.split('.').slice(0, -1).join('.');
+
+//  The set a board asks for: the one configured, or on the final names
+//  the framework's own
+exports.FinalBoardSet = `${exports.FinalNsidPrefix}.authBoard`;
+exports.boardPermissionSet = (nsidPrefix, configured) => {
+    if (configured) {
+        return configured;
+    }
+    return exports.isFinal(nsidPrefix) ? exports.FinalBoardSet : null;
+};
 
 //
 //  What the board account is asked to allow. Permissions name record types

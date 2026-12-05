@@ -17,6 +17,7 @@ const {
     PostCollection,
     boardScope,
     permissionSetGroup,
+    boardPermissionSet,
 } = require('./const');
 
 //  deps
@@ -313,14 +314,22 @@ function missingPermissions(config = Config()) {
     const list = granted.split(/\s+/).filter(Boolean);
     const have = new Set(list);
     //  a permission set may come back as itself or as the types it names,
-    //  depending on the account host: either is taken as granted
-    const setGranted = scope => {
-        const group = `${permissionSetGroup(scope.slice('include:'.length))}.`;
-        return list.some(g => g.includes(group));
-    };
+    //  depending on the account host: either is taken as granted. Named as
+    //  types, it must name this board's listing by its exact name, so a
+    //  grant of the draft names isn't taken for the final set's
+    const prefix = nsidPrefix(config);
+    const listing = recordTypes(prefix).listing;
+    const namesListing = g =>
+        g === `repo:${listing}` ||
+        g.startsWith(`repo:${listing}?`) ||
+        (g.startsWith('repo?') && g.split(/[?&]/).includes(`collection=${listing}`));
+    const setGranted = scope =>
+        list.includes(scope) ||
+        (list.some(namesListing) &&
+            listing.startsWith(`${permissionSetGroup(scope.slice('include:'.length))}.`));
     return boardScope(
-        nsidPrefix(config),
-        _.get(config, 'atProto.publishing.permissionSet')
+        prefix,
+        boardPermissionSet(prefix, _.get(config, 'atProto.publishing.permissionSet'))
     )
         .split(' ')
         .filter(

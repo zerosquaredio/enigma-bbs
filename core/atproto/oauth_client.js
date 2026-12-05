@@ -10,6 +10,7 @@ const { createStateStore, createSessionStore } = require('./store');
 const {
     OAuthScope,
     DefaultNsidPrefix,
+    boardPermissionSet,
     boardScope,
     ClientModes,
     CallbackRoutePath,
@@ -56,6 +57,7 @@ exports.isReady = isReady;
 exports.isPublishingEnabled = isPublishingEnabled;
 exports.isBoardReady = isBoardReady;
 exports.buildClientMetadata = buildClientMetadata;
+exports.clientScope = clientScope;
 exports.getClientMetadata = getClientMetadata;
 exports.getJwks = getJwks;
 exports.resolveIdentity = resolveIdentity;
@@ -101,9 +103,13 @@ function nsidPrefix(config = Config()) {
     return _.get(config, 'atProto.publishing.nsidPrefix') || DefaultNsidPrefix;
 }
 
-//  The permission set the board account is asked for, if any
+//  The permission set the board account is asked for, if any: the one
+//  configured, or on the final names the framework's own
 function permissionSet(config = Config()) {
-    return _.get(config, 'atProto.publishing.permissionSet') || null;
+    return boardPermissionSet(
+        nsidPrefix(config),
+        _.get(config, 'atProto.publishing.permissionSet') || null
+    );
 }
 
 //

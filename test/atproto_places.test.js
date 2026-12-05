@@ -187,7 +187,17 @@ describe("AT publishing: the board's rooms", () => {
             hall({ name: 'Has Caps' }),
             hall({ name: 'untitled', title: '' }),
             hall({ name: 'odd', size: [20] }),
-            hall({ name: 'lost', exits: [{ name: 'out', to: 'entry' }] }),
+            hall({ name: 'lost', exits: [{ name: 'north', to: 'entry' }] }),
+            hall({ name: 'outward', exits: [{ name: 'Out', to: 'reading' }] }),
+            hall({
+                name: 'twice',
+                exits: [
+                    { name: 'east', to: 'reading' },
+                    { name: 'EAST', to: 'reading' },
+                ],
+            }),
+            hall({ name: 'tiny', size: [2, 14] }),
+            hall({ name: 'stray', spots: { 'exit:west': [1, 1] } }),
             hall({ name: 'second', door: { name: 'another way' } }),
             hall({ name: 'spotty', spots: { 'exit:east': 'there' } }),
             hall(),
@@ -201,11 +211,52 @@ describe("AT publishing: the board's rooms", () => {
         assert.match(reasons, /odd: its "size"/);
         assert.match(
             reasons,
-            /lost: its exit "out" leads to "entry", which isn't another of the board's rooms/
+            /lost: its exit "north" leads to "entry", which isn't another of the board's rooms/
         );
+        assert.match(reasons, /outward: its "exits"/);
+        assert.match(reasons, /twice: its "exits"/);
+        assert.match(reasons, /tiny: its "size"/);
+        assert.match(reasons, /stray: its spot "exit:west" isn't one of its exits/);
         assert.match(reasons, /second: only one room is the way in/);
         assert.match(reasons, /spotty: its "spots"/);
         assert.match(reasons, /hall: another room has the same "name"/);
+    });
+
+    it('keeps a door or exit name to what the hub takes: lower case, at most 24', async () => {
+        testConfig.atProto.publishing.places = [
+            reading({ door: { name: 'x'.repeat(25) } }),
+            hall(),
+        ];
+        const result = await call(Places.publishPlaces);
+        assert.match(
+            JSON.stringify(result.refused),
+            /its \\"door\\" is .*at most 24/
+        );
+        testConfig.atProto.publishing.places = [
+            reading({ exits: [{ name: 'East', to: 'hall' }] }),
+            hall(),
+        ];
+        await call(Places.publishPlaces);
+        assert.deepEqual(repo[PlaceType].reading.exits, [{ name: 'east', to: 'hall' }]);
+    });
+
+    it('writes the final shape under the final names: centimetres, spots as a list', async () => {
+        testConfig.atProto.publishing.nsidPrefix = 'nexus.cyberspace';
+        testConfig.atProto.publishing.places = [
+            reading({ size: [20.5, 14], spots: { 'exit:east': [9.5, 0], 'exit:out': [0, 6] } }),
+            hall(),
+        ];
+        await call(Places.publishPlaces);
+        const r = repo['nexus.cyberspace.world.place'].reading;
+        assert.equal(r.$type, 'nexus.cyberspace.world.place');
+        assert.deepEqual(r.size, [2050, 1400]);
+        assert.deepEqual(r.spots, [
+            { spot: 'exit:east', at: [950, 0] },
+            { spot: 'exit:out', at: [0, 600] },
+        ]);
+        //  and finds it unchanged the next time
+        const again = await call(Places.publishPlaces);
+        assert.deepEqual(again.kept.sort(), ['hall', 'reading']);
     });
 
     it('publishes who may go in, and refuses what is not sets of people', async () => {

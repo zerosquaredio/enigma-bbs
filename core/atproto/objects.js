@@ -6,7 +6,8 @@ const Config = require('../config').get;
 const Log = require('../logger').log;
 const { Errors } = require('../enig_error');
 const AtProtoOAuth = require('./oauth_client');
-const { assetTypes, objectTypes, DefaultNsidPrefix } = require('./const');
+const { assetTypes, objectTypes, DefaultNsidPrefix, isFinal } = require('./const');
+const { objectToFinal } = require('./shapes');
 
 //  deps
 const _ = require('lodash');
@@ -167,7 +168,7 @@ function objects(config, cb) {
             const checked =
                 given && given.length <= 20
                     ? given.map(([action, sets]) => [
-                          /^[a-z][a-z0-9-]{0,31}$/.test(action) ? action : null,
+                          /^[a-z][a-z0-9-]{0,23}$/.test(action) ? action : null,
                           setsOf(sets),
                       ])
                     : null;
@@ -232,7 +233,7 @@ function objects(config, cb) {
 function buildObject(o, did, config = Config(), now = new Date()) {
     const prefix = nsidPrefix(config);
     const sha256 = o.program.sha256;
-    return {
+    const record = {
         $type: objectTypes(prefix).object,
         title: o.title,
         program: {
@@ -246,6 +247,7 @@ function buildObject(o, did, config = Config(), now = new Date()) {
         ...(o.who ? { who: o.who } : {}),
         createdAt: now.toISOString(),
     };
+    return isFinal(prefix) ? objectToFinal(record) : record;
 }
 
 //  Whether a published record says the same as |record|, but for its time

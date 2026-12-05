@@ -6,7 +6,8 @@ const Config = require('../config').get;
 const Log = require('../logger').log;
 const { Errors } = require('../enig_error');
 const AtProtoOAuth = require('./oauth_client');
-const { placeTypes, DefaultNsidPrefix } = require('./const');
+const { placeTypes, DefaultNsidPrefix, isFinal } = require('./const');
+const { placeToFinal } = require('./shapes');
 
 //  deps
 const _ = require('lodash');
@@ -34,6 +35,12 @@ exports.portalMenu = portalMenu;
 //  as the hub's own place ids
 const IdRe = /^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$/;
 const MaxSide = 500;
+//  the smallest room the hub takes, a side in metres
+const MinSide = 4;
+//  the longest exit or door name the hub takes
+const MaxWayName = 24;
+//  the exit every room has, back to the board's door
+const WayOut = 'out';
 //  a portal's menu: the name of an entry in menu.hjson
 const MenuNameRe = /^[A-Za-z0-9_.-]{1,64}$/;
 
@@ -59,6 +66,13 @@ function setsOf(value) {
     );
     return out.every(Boolean) ? out : null;
 }
+
+//  An exit's or door's name, as the hub keeps it: lower case, at most
+//  MaxWayName characters; undefined if it isn't one
+const wayName = value => {
+    const t = _.isString(value) ? value.trim().toLowerCase() : '';
+    return t && Array.from(t).length <= MaxWayName ? t : undefined;
+};
 
 //  [x, z] in metres
 const isPair = v =>
@@ -112,8 +126,11 @@ function places(config) {
         if (!title) {
             return refuse(label, 'it has no "title"');
         }
-        if (undefined !== e.size && !isPair(e.size)) {
-            return refuse(label, 'its "size" is [ across, deep ] in metres: [ 20, 14 ]');
+        if (undefined !== e.size && !(isPair(e.size) && e.size.every(n => n >= MinSide))) {
+            return refuse(
+                label,
+                `its "size" is [ across, deep ] in metres, each ${MinSide} to ${MaxSide}: [ 20, 14 ]`
+            );
         }
         if (
             undefined !== e.spots &&
@@ -130,11 +147,18 @@ function places(config) {
         if (
             !Array.isArray(exits) ||
             exits.length > exports.MaxExits ||
-            !exits.every(x => _.isPlainObject(x) && text(x.name, 40) && _.isString(x.to))
+            !exits.every(
+                x =>
+                    _.isPlainObject(x) &&
+                    wayName(x.name) &&
+                    wayName(x.name) !== WayOut &&
+                    _.isString(x.to)
+            ) ||
+            new Set(exits.map(x => wayName(x.name))).size !== exits.length
         ) {
             return refuse(
                 label,
-                `its "exits" are [ { "name": "east", "to": "hall" } ], at most ${exports.MaxExits}`
+                `its "exits" are [ { "name": "east", "to": "hall" } ], at most ${exports.MaxExits}, each name its own, at most ${MaxWayName} characters and not "${WayOut}"`
             );
         }
         const away = exits.find(x => !ids.has(x.to.trim()) || x.to.trim() === name);
@@ -173,11 +197,27 @@ function places(config) {
                 'its "portals" are up to 5 [ { "name": "mud", "title": "The Old MUD", "description": ..., "menu": "oldMud", "outsiders": "join" } ], each name its own (menu, optional, names a menu; outsiders, optional, "join" or "refuse")'
             );
         }
+        //  each spot stands by one of its exits, the way out, or a portal
+        const spotted = new Set([
+            `exit:${WayOut}`,
+            ...exits.map(x => `exit:${wayName(x.name)}`),
+            ...portals.map(x => `portal:${text(x.name, 24)}`),
+        ]);
+        const stray = Object.keys(e.spots || {}).find(k => !spotted.has(k));
+        if (stray) {
+            return refuse(
+                label,
+                `its spot "${text(stray, 40)}" isn't one of its exits, "exit:${WayOut}" or one of its portals`
+            );
+        }
         let way = undefined;
         if (undefined !== e.door) {
-            const doorName = _.isPlainObject(e.door) ? text(e.door.name, 40) : undefined;
+            const doorName = _.isPlainObject(e.door) ? wayName(e.door.name) : undefined;
             if (!doorName) {
-                return refuse(label, 'its "door" is { "name": "the reading room" }');
+                return refuse(
+                    label,
+                    `its "door" is { "name": "the reading room" }, at most ${MaxWayName} characters`
+                );
             }
             if (door) {
                 return refuse(
@@ -195,7 +235,7 @@ function places(config) {
             description: text(e.description, 1000),
             size: e.size,
             spots: e.spots,
-            exits: exits.map(x => ({ name: text(x.name, 40), to: x.to.trim() })),
+            exits: exits.map(x => ({ name: wayName(x.name), to: x.to.trim() })),
             door: way,
             enter,
             //  a portal's menu stays on the board (portalMenu()), and isn't
@@ -262,9 +302,10 @@ function portalMenu(name, config = Config()) {
 
 //  A room's record
 function buildPlace(p, config = Config(), now = new Date()) {
-    return _.omitBy(
+    const prefix = nsidPrefix(config);
+    const record = _.omitBy(
         {
-            $type: placeTypes(nsidPrefix(config)).place,
+            $type: placeTypes(prefix).place,
             title: p.title,
             description: p.description,
             size: p.size,
@@ -277,6 +318,7 @@ function buildPlace(p, config = Config(), now = new Date()) {
         },
         _.isUndefined
     );
+    return isFinal(prefix) ? placeToFinal(record) : record;
 }
 
 //  Whether a published record says the same as |record|, but for its time

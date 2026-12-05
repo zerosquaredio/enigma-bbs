@@ -794,6 +794,44 @@ describe("AT publishing: the board's programs and live objects", () => {
             assert.match(result.refused[0].reason, /its "who" is/);
         });
 
+        it("writes who as a list and a mob's speed in cm/s under the final names", () => {
+            const { objectToFinal } = require('../core/atproto/shapes.js');
+            assert.deepEqual(
+                objectToFinal({
+                    title: 'A dog',
+                    who: { pet: ['board:coolbbs'] },
+                    mob: { home: 'hall', short: 'A dog.', speed: { walk: 1.4, run: 4 } },
+                }),
+                {
+                    title: 'A dog',
+                    who: [{ action: 'pet', sets: ['board:coolbbs'] }],
+                    mob: { home: 'hall', short: 'A dog.', speed: { walk: 140, run: 400 } },
+                }
+            );
+            testConfig.atProto.publishing.nsidPrefix = 'nexus.cyberspace';
+            try {
+                const r = Objects.buildObject(
+                    {
+                        title: 'A dog',
+                        program: { sha256: 'a'.repeat(64) },
+                        input: {},
+                        interval: null,
+                        who: { pet: ['board:coolbbs'] },
+                    },
+                    'did:plc:board',
+                    testConfig
+                );
+                assert.equal(r.$type, 'nexus.cyberspace.world.object');
+                assert.equal(
+                    r.program.uri,
+                    `at://did:plc:board/nexus.cyberspace.asset.item/${'a'.repeat(64)}`
+                );
+                assert.deepEqual(r.who, [{ action: 'pet', sets: ['board:coolbbs'] }]);
+            } finally {
+                testConfig.atProto.publishing.nsidPrefix = 'nexus.cyberspace.dev';
+            }
+        });
+
         it("names another account's program by its hash and DID", async () => {
             const hash = 'a'.repeat(64);
             testConfig.atProto.publishing.objects = [

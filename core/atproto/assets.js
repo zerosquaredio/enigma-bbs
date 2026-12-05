@@ -6,7 +6,7 @@ const Config = require('../config').get;
 const Log = require('../logger').log;
 const { Errors } = require('../enig_error');
 const AtProtoOAuth = require('./oauth_client');
-const { assetTypes, DefaultNsidPrefix } = require('./const');
+const { assetTypes, DefaultNsidPrefix, isFinal } = require('./const');
 const Splash = require('./splash');
 
 //  deps
@@ -610,7 +610,10 @@ function buildTypeItem(piece, file, blob, config = Config(), now = new Date()) {
     const open = OpenLicences.includes(piece.licence.id);
     return {
         ...record,
-        ...(piece.source ? { source: piece.source } : {}),
+        //  what it follows: basedOn under the final names (record_names.md §7)
+        ...(piece.source
+            ? { [isFinal(nsidPrefix(config)) ? 'basedOn' : 'source']: piece.source }
+            : {}),
         kind: 'type',
         permissions: {
             use: 'anyone',

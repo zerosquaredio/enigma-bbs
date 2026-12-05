@@ -30,7 +30,7 @@ Commands:
   atproto                   AT Protocol (Bluesky) invites, and the board account
 `,
     AtProto: `usage: oputil.js atproto <invite|invite-code> <action> [<arguments>]
-       oputil.js atproto <board|publish|status|post|splash|assets> [<arguments>]
+       oputil.js atproto <board|publish|status|post|splash|assets|objects|drop-drafts> [<arguments>]
 
 Invites and invite codes admit new users who log in with Bluesky, when
 atProto.admission.policy includes "invite" or "invite-code". They work on a
@@ -54,6 +54,12 @@ Board account:
                                atProto.publishing.assets now (public!)
   objects                      Publish the live objects listed in
                                atProto.publishing.objects now (public!)
+  drop-drafts                  At the switch to the final record names:
+                               delete the account's records under the
+                               draft names (nexus.cyberspace.dev). Only
+                               once nsidPrefix is nexus.cyberspace, with
+                               the board stopped and before its account is
+                               connected again (--dry-run: count them)
 
 Invites:
   invite add HANDLE|DID        Invite one Bluesky account, used once when it

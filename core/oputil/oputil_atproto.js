@@ -387,6 +387,34 @@ function publishLiveObjects() {
     });
 }
 
+//  The switch to the final record names: delete the records under the
+//  draft names (core/atproto/drafts.js)
+function dropDrafts() {
+    withBoardAccount(() => {
+        const dryRun = true === argv['dry-run'];
+        require('../atproto/drafts').dropDrafts({ dryRun }, (err, result) => {
+            if (err) {
+                return fail(`Could not delete them: ${err.reason || err.message}`);
+            }
+            result.forEach(c =>
+                console.info(
+                    dryRun
+                        ? `${c.collection}: ${c.found}`
+                        : `${c.collection}: ${c.deleted} of ${c.found} deleted`
+                )
+            );
+            const found = result.reduce((n, c) => n + c.found, 0);
+            console.info(
+                0 === found
+                    ? 'No records under the draft names.'
+                    : dryRun
+                    ? `${found} records under the draft names (without --dry-run, they are deleted).`
+                    : 'Done. Now start the board and connect its account again.'
+            );
+        });
+    });
+}
+
 function splash(answer) {
     if (!['on', 'off'].includes(answer)) {
         return printUsageAndSetExitCode(getHelpFor('AtProto'), ExitCodes.ERROR);
@@ -467,6 +495,7 @@ function handleAtProtoCommand() {
         splash: () => splash(String(action || '')),
         assets: publishArt,
         objects: publishLiveObjects,
+        'drop-drafts': dropDrafts,
         //  the rest of the words, so quotes are optional
         post: () => {
             const text = argv._.slice(2).map(String).join(' ');

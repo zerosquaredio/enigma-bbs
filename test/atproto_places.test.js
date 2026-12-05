@@ -24,6 +24,7 @@ describe("AT publishing: the board's rooms", () => {
         '../core/atproto/assets.js',
         '../core/atproto/objects.js',
         '../core/atproto/places.js',
+        '../core/atproto/drafts.js',
     ];
     const PlaceType = 'nexus.cyberspace.dev.world.place';
     let previousConfigGet;
@@ -257,6 +258,29 @@ describe("AT publishing: the board's rooms", () => {
         //  and finds it unchanged the next time
         const again = await call(Places.publishPlaces);
         assert.deepEqual(again.kept.sort(), ['hall', 'reading']);
+    });
+
+    it('deletes the draft records at the switch, and only once the board is on the final names', async () => {
+        const Drafts = require('../core/atproto/drafts.js');
+        testConfig.atProto.publishing.places = [reading(), hall()];
+        await call(Places.publishPlaces);
+        await assert.rejects(call(Drafts.dropDrafts, {}), /set atProto.publishing.nsidPrefix to nexus.cyberspace first/);
+        assert.equal(Object.keys(repo[PlaceType]).length, 2);
+
+        testConfig.atProto.publishing.nsidPrefix = 'nexus.cyberspace';
+        await call(Places.publishPlaces);
+        const counted = await call(Drafts.dropDrafts, { dryRun: true });
+        assert.equal(counted.find(c => c.collection === PlaceType).found, 2);
+        assert.equal(Object.keys(repo[PlaceType]).length, 2, 'a dry run deletes nothing');
+        const done = await call(Drafts.dropDrafts, {});
+        assert.deepEqual(done.find(c => c.collection === PlaceType), {
+            collection: PlaceType,
+            found: 2,
+            deleted: 2,
+        });
+        assert.deepEqual(repo[PlaceType], {});
+        assert.equal(Object.keys(repo['nexus.cyberspace.world.place']).length, 2, 'the final ones stay');
+        assert.ok(Drafts.draftCollections().every(c => c.startsWith('nexus.cyberspace.dev.')));
     });
 
     it('publishes who may go in, and refuses what is not sets of people', async () => {

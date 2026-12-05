@@ -993,7 +993,7 @@ module.exports = {
     'atProto.publishing.nsidPrefix': {
         type: 'string',
         description:
-            'Prefix of the published record type names: nexus.cyberspace.dev while the record shapes are drafts; nexus.cyberspace for the final names, with a type still a draft keeping its draft name. Published names are permanent.',
+            'Prefix of the published record type names: nexus.cyberspace, the final names (a type still a draft keeps its draft name); nexus.cyberspace.dev for the draft names and shapes, in development. Published names are permanent.',
     },
     'atProto.publishing.permissionSet': {
         type: 'string',

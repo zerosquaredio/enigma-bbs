@@ -746,9 +746,10 @@ module.exports = () => {
                     //  the largest model file published, in bytes
                     maxBytes: 8 * 1024 * 1024,
                 },
-                //  record type names: the draft "nexus.cyberspace.dev" until
-                //  the record shapes are final; published names are permanent
-                nsidPrefix: 'nexus.cyberspace.dev',
+                //  record type names: the final "nexus.cyberspace", published
+                //  and permanent; "nexus.cyberspace.dev" for the drafts, in
+                //  development
+                nsidPrefix: 'nexus.cyberspace',
                 //  at most one announcement this often
                 minPostIntervalSeconds: 60,
                 //  languages announcements are written in (BCP-47)

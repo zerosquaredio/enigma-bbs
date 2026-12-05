@@ -19,7 +19,7 @@ exports.OAuthScope = 'atproto';
 //  record_names.md, decision 1), and a type still a draft keeps its draft
 //  name; on any other prefix, every type is named under it as a draft.
 //
-exports.DefaultNsidPrefix = 'nexus.cyberspace.dev';
+exports.DefaultNsidPrefix = 'nexus.cyberspace';
 exports.FinalNsidPrefix = 'nexus.cyberspace';
 exports.DraftNsidPrefix = 'nexus.cyberspace.dev';
 exports.PostCollection = 'app.bsky.feed.post';

@@ -81,6 +81,8 @@ describe("AT publishing: the board's rooms", () => {
                 admission: { policy: ['open'] },
                 publishing: {
                     enabled: true,
+                    //  the draft names and shapes, which these records are written in
+                    nsidPrefix: 'nexus.cyberspace.dev',
                     listing: {},
                     assets: [],
                     objects: [],
@@ -360,7 +362,7 @@ describe("AT publishing: the board's rooms", () => {
 
     it('needs the account to allow rooms, and asks to connect it again if not', async () => {
         const { boardScope } = require('../core/atproto/const.js');
-        const all = boardScope().split(' ');
+        const all = boardScope('nexus.cyberspace.dev').split(' ');
         grant(all.filter(s => s !== `repo:${PlaceType}`).join(' '));
         testConfig.atProto.publishing.places = [reading({ exits: [] })];
         await assert.rejects(call(Places.publishPlaces), /connect it again/);

@@ -115,7 +115,7 @@ describe("AT publishing: the board's art", () => {
                 enabled: true,
                 oauth: { clientMode: 'loopback' },
                 admission: { policy: ['open'] },
-                publishing: { enabled: true, listing: {}, assets: [] },
+                publishing: { enabled: true, nsidPrefix: 'nexus.cyberspace.dev', listing: {}, assets: [] },
             },
             contentServers: {
                 web: { domain: 'bbs.example.com', https: { enabled: true, port: 443 } },

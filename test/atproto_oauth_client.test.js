@@ -419,15 +419,11 @@ describe('atproto OAuth client adapter', () => {
     });
 
     describe('board account (atProto.publishing)', () => {
+        //  the default: the final names, as the framework's permission set
         const BoardScope = [
             'atproto',
-            'repo:nexus.cyberspace.dev.leaf.listing',
-            'repo:nexus.cyberspace.dev.leaf.status',
+            'include:nexus.cyberspace.authBoard',
             'repo:app.bsky.feed.post',
-            'repo:nexus.cyberspace.dev.asset.item',
-            'repo:nexus.cyberspace.dev.asset.catalogue',
-            'repo:nexus.cyberspace.dev.object',
-            'repo:nexus.cyberspace.dev.world.place',
             'blob:*/*',
         ].join(' ');
 

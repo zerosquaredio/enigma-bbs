@@ -115,7 +115,7 @@ describe("AT publishing: the board's programs and live objects", () => {
                 enabled: true,
                 oauth: { clientMode: 'loopback' },
                 admission: { policy: ['open'] },
-                publishing: { enabled: true, listing: {}, assets: [], objects: [] },
+                publishing: { enabled: true, nsidPrefix: 'nexus.cyberspace.dev', listing: {}, assets: [], objects: [] },
             },
             contentServers: {
                 web: { domain: 'bbs.example.com', https: { enabled: true, port: 443 } },
@@ -888,7 +888,7 @@ describe("AT publishing: the board's programs and live objects", () => {
 
         it('needs the account to allow live objects, and asks to connect it again if not', async () => {
             const { boardScope } = require('../core/atproto/const.js');
-            const all = boardScope().split(' ');
+            const all = boardScope('nexus.cyberspace.dev').split(' ');
             grant(all.filter(s => s !== `repo:${ObjectType}`).join(' '));
             testConfig.atProto.publishing.objects = [berlin()];
             await assert.rejects(call(Objects.publishObjects), /connect it again/);
@@ -899,7 +899,7 @@ describe("AT publishing: the board's programs and live objects", () => {
 
         it('publishes the art, then the objects, once the account is connected again', async () => {
             const { boardScope } = require('../core/atproto/const.js');
-            const all = boardScope().split(' ');
+            const all = boardScope('nexus.cyberspace.dev').split(' ');
             testConfig.atProto.publishing.assets = [program()];
             testConfig.atProto.publishing.objects = [berlin()];
             AtProtoOAuth.isBoardReady = () => true;

@@ -16,6 +16,8 @@ const baseConfig = () => ({
         admission: { policy: ['invite', 'open'] },
         publishing: {
             enabled: true,
+            //  the draft names and shapes, which these records are written in
+            nsidPrefix: 'nexus.cyberspace.dev',
             minPostIntervalSeconds: 60,
             postLangs: ['en'],
             listing: {},

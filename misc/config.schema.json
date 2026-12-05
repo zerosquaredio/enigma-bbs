@@ -1787,9 +1787,9 @@
                             "additionalProperties": false
                         },
                         "nsidPrefix": {
-                            "description": "Prefix of the published record type names: nexus.cyberspace.dev while the record shapes are drafts. Published names are permanent.",
+                            "description": "Prefix of the published record type names: nexus.cyberspace, the final names (a type still a draft keeps its draft name); nexus.cyberspace.dev for the draft names and shapes, in development. Published names are permanent.",
                             "type": "string",
-                            "default": "nexus.cyberspace.dev"
+                            "default": "nexus.cyberspace"
                         },
                         "minPostIntervalSeconds": {
                             "description": "At most one announcement this often.",
@@ -1902,7 +1902,7 @@
                             "type": "array"
                         },
                         "permissionSet": {
-                            "description": "A permission set to ask the board account for in place of each record type by name, such as nexus.cyberspace.dev.authBoard. Types added to the set later are allowed without connecting again. Changing it means connecting the account again.",
+                            "description": "A permission set to ask the board account for in place of each record type by name, such as nexus.cyberspace.dev.authBoard. On the final names (nsidPrefix nexus.cyberspace) it is nexus.cyberspace.authBoard unless set. Types added to the set later are allowed without connecting again. Changing it means connecting the account again.",
                             "type": "string"
                         },
                         "places": {

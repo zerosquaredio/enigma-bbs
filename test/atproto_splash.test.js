@@ -78,6 +78,8 @@ describe("AT publishing: the board's splash screen", () => {
                 admission: { policy: ['open'] },
                 publishing: {
                     enabled: true,
+                    //  the draft names and shapes, which these records are written in
+                    nsidPrefix: 'nexus.cyberspace.dev',
                     listing: {},
                     splash: { art: ['CONNECT', 'MATRIX'] },
                 },
@@ -409,7 +411,7 @@ describe("AT publishing: the board's splash screen", () => {
                 'blob:*/*',
             ]);
             const { boardScope } = require('../core/atproto/const.js');
-            grant(boardScope().split(' ').reverse().join('  '));
+            grant(boardScope('nexus.cyberspace.dev').split(' ').reverse().join('  '));
             assert.deepEqual(Publishing.missingPermissions(), []);
         });
 
@@ -488,7 +490,8 @@ describe("AT publishing: the board's splash screen", () => {
                 assert.equal(objectTypes(Final).object, 'nexus.cyberspace.world.object');
                 assert.equal(placeTypes(Final).place, 'nexus.cyberspace.world.place');
                 //  the drafts stay as they were
-                assert.equal(objectTypes().object, 'nexus.cyberspace.dev.object');
+                assert.equal(objectTypes().object, 'nexus.cyberspace.world.object', 'the default');
+                assert.equal(objectTypes('nexus.cyberspace.dev').object, 'nexus.cyberspace.dev.object');
                 assert.equal(objectTypes('x.test').object, 'x.test.object');
             });
 

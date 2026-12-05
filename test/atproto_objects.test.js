@@ -800,12 +800,12 @@ describe("AT publishing: the board's programs and live objects", () => {
                 objectToFinal({
                     title: 'A dog',
                     who: { pet: ['board:coolbbs'] },
-                    mob: { home: 'hall', short: 'A dog.', speed: { walk: 1.4, run: 4 } },
+                    mob: { home: 'hall', short: 'A dog.', roams: 'any', speed: { walk: 1.4, run: 4 } },
                 }),
                 {
                     title: 'A dog',
                     who: [{ action: 'pet', sets: ['board:coolbbs'] }],
-                    mob: { home: 'hall', short: 'A dog.', speed: { walk: 140, run: 400 } },
+                    mob: { home: 'hall', short: 'A dog.', roams: ['*'], speed: { walk: 140, run: 400 } },
                 }
             );
             testConfig.atProto.publishing.nsidPrefix = 'nexus.cyberspace';

@@ -31,7 +31,8 @@ exports.placeToFinal = record => {
     return out;
 };
 
-//  A live object: who a list; a mob's speed in centimetres a second
+//  A live object: who a list; a mob's speed in centimetres a second, and
+//  roaming anywhere ["*"]
 exports.objectToFinal = record => {
     const out = { ...record };
     if (record.who) {
@@ -40,11 +41,17 @@ exports.objectToFinal = record => {
             sets,
         }));
     }
-    if (record.mob && _.isPlainObject(record.mob.speed)) {
-        out.mob = {
-            ...record.mob,
-            speed: _.mapValues(record.mob.speed, v => (_.isFinite(v) ? cm(v) : v)),
-        };
+    if (record.mob) {
+        out.mob = { ...record.mob };
+        if (_.isPlainObject(record.mob.speed)) {
+            out.mob.speed = _.mapValues(record.mob.speed, v =>
+                _.isFinite(v) ? cm(v) : v
+            );
+        }
+        //  anywhere, as a list: ["*"]
+        if ('any' === record.mob.roams) {
+            out.mob.roams = ['*'];
+        }
     }
     return out;
 };

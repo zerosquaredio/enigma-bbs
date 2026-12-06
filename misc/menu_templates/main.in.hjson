@@ -1155,7 +1155,7 @@
                         }
                         HM2: {
                             argName: submission
-                            items: [ "show", "hide", "back" ]
+                            items: [ "show", "hide", "portrait", "back" ]
                             focus: true
                             submit: true
                             //  The plain-text art has no colors
@@ -1175,12 +1175,96 @@
                                 action: @method:hide
                             }
                             {
+                                //  their portrait on the hub's map
+                                //  (atProto.hub.portraits)
                                 value: { submission: 2 }
+                                action: @menu:hubPortraitConfig
+                            }
+                            {
+                                value: { submission: 3 }
                                 action: @systemMethod:prevMenu
                             }
                         ]
                     }
                     actionKeys: @reference:common.escToPrev
+                }
+            }
+        }
+
+        //
+        //  The user's portrait on the hub's map (atProto.hub.portraits): one
+        //  from the board's gallery, seen drawn first, offered always or
+        //  only while they are on the board; or none
+        //
+        hubPortraitConfig: {
+            desc: Hub Portrait
+            module: hub_portrait_config
+            config: {
+                art: {
+                    menu: HUBPORT
+                    choose: HUBPORTC
+                }
+            }
+            form: {
+                0: {
+                    mci: {
+                        MT1: {
+                            mode: preview
+                            width: 76
+                            height: 5
+                            focus: false
+                            acceptsFocus: false
+                        }
+                        VM2: {
+                            argName: portrait
+                            width: 60
+                            height: 10
+                            focus: true
+                            submit: true
+                            //  The plain-text art has no colors
+                            styleSGR1: "|00|07"
+                            styleSGR2: "|00|15|17"
+                        }
+                    }
+                    submit: {
+                        *: [
+                            {
+                                value: { portrait: null }
+                                action: @method:pick
+                            }
+                        ]
+                    }
+                    actionKeys: @reference:common.escToPrev
+                }
+                1: {
+                    mci: {
+                        TL1: {
+                            width: 60
+                        }
+                        HM2: {
+                            argName: answer
+                            items: [ "always", "only while I'm here", "cancel" ]
+                            focus: true
+                            submit: true
+                            styleSGR1: "|00|08"
+                            styleSGR2: "|00|15"
+                            focusTextStyle: upper
+                        }
+                    }
+                    submit: {
+                        *: [
+                            {
+                                value: { answer: null }
+                                action: @method:choose
+                            }
+                        ]
+                    }
+                    actionKeys: [
+                        {
+                            keys: [ "escape" ]
+                            action: @method:cancel
+                        }
+                    ]
                 }
             }
         }

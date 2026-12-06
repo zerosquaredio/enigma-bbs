@@ -1119,6 +1119,16 @@ module.exports = {
         description:
             "Idle limit for a member busy in the hub's common space, counted from their last action here or there; 0 logs them off by users.idleLogoutSeconds as usual.",
     },
+    'atProto.hub.portraits.enabled': {
+        type: 'boolean',
+        description:
+            "Offer members' portraits to the hub with presence reports: each member may pick one from the board's gallery, and the hub fetches it from /assets/<sha256>.",
+    },
+    'atProto.hub.portraits.path': {
+        type: 'string',
+        description:
+            "The board's portrait gallery: ANSI art (.ans, .asc; up to 64 KB) and PNGs (up to 256 KB and 512x512), absolute or relative to the board's directory. Portraits the sysop gives single members (oputil.js atproto portrait) go in its members/ directory.",
+    },
     'atProto.webSignIn.enabled': {
         type: 'boolean',
         description:

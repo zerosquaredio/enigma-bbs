@@ -27,10 +27,12 @@ Commands:
   v86                       v86 x86 emulation tools
   amiga-door                Amiga door image (FFS) building and inspection
   rest                      REST API management
-  atproto                   AT Protocol (Bluesky) invites, and the board account
+  atproto                   AT Protocol (Bluesky) invites, the board account,
+                            and members' portraits for the hub
 `,
     AtProto: `usage: oputil.js atproto <invite|invite-code> <action> [<arguments>]
        oputil.js atproto <board|publish|status|post|splash|assets|objects|drop-drafts> [<arguments>]
+       oputil.js atproto portrait USER FILE|none [--on-leaf]
 
 Invites and invite codes admit new users who log in with Bluesky, when
 atProto.admission.policy includes "invite" or "invite-code". They work on a
@@ -61,6 +63,15 @@ Board account:
                                the board stopped and before its account is
                                connected again (--dry-run: count them)
 
+Members' portraits (atProto.hub.portraits):
+  portrait USER FILE           Give a member a portrait for the hub's map:
+                               ANSI art (.ans, .asc) or a PNG from anywhere
+                               on disk, copied into the gallery's members/
+                               directory. Offered whenever the hub shows
+                               them (--on-leaf: only while they are on the
+                               board)
+  portrait USER none           Take it away
+
 Invites:
   invite add HANDLE|DID        Invite one Bluesky account, used once when it
                                applies. A handle needs atProto.enabled.
@@ -83,6 +94,7 @@ Examples:
   oputil.js atproto invite-code add --uses 10 --groups users,newbies
   oputil.js atproto status maintenance --message "New hardware" --until 2026-12-01T20:00Z
   oputil.js atproto post "Door games night this Friday!"
+  oputil.js atproto portrait ana /home/sysop/art/ana.ans
 `,
     User: `usage: oputil.js user <action> [<arguments>]
 

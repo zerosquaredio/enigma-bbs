@@ -7,6 +7,7 @@ const AtProtoOAuth = require('../../../atproto/oauth_client');
 const WebSignIn = require('../../../atproto/web_sign_in');
 const BrowserHandoff = require('../../../browser_handoff');
 const Splash = require('../../../atproto/splash');
+const Portraits = require('../../../atproto/portraits');
 const {
     CallbackRoutePath,
     ClientMetadataRoutePath,
@@ -74,12 +75,13 @@ exports.getModule = class AtProtoWebHandler extends WebHandlerModule {
 
         //  the board's splash screen, for its hub (core/atproto/splash.js):
         //  only the file its splash is now, by its hash, and only while the
-        //  sysop lets the hub show it
-        if (AtProtoOAuth.isPublishingEnabled()) {
+        //  sysop lets the hub show it; and members' portraits
+        //  (core/atproto/portraits.js), the gallery's files by their hashes
+        if (AtProtoOAuth.isPublishingEnabled() || Portraits.isEnabled()) {
             this.webServer.addRoute({
                 method: 'GET',
                 path: /^\/assets\/[0-9a-f]{64}$/,
-                handler: (req, resp) => this._splashHandler(req, resp),
+                handler: (req, resp) => this._assetHandler(req, resp),
             });
         }
 
@@ -100,6 +102,31 @@ exports.getModule = class AtProtoWebHandler extends WebHandlerModule {
         }
 
         return BrowserHandoff.registerRoutes(cb);
+    }
+
+    //  A member's portrait from the board's gallery, by its hash; else the
+    //  board's own art (_splashHandler)
+    _assetHandler(req, resp) {
+        const match = Splash.AssetPathRe.exec(req.url);
+        if (!match) {
+            return this.webServer.fileNotFound(resp);
+        }
+        return Portraits.lookup(match[1], found => {
+            if (!found) {
+                return this._splashHandler(req, resp);
+            }
+            return this._sendAsset(resp, found.body, found.mediaType);
+        });
+    }
+
+    _sendAsset(resp, body, mediaType) {
+        return this.webServer.ok(resp, body, {
+            'Content-Type': mediaType,
+            'Content-Length': String(body.length),
+            'Cache-Control': 'public, max-age=31536000, immutable',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; sandbox",
+        });
     }
 
     //  The board's splash screen while the sysop lets the hub show it, or the
@@ -127,13 +154,7 @@ exports.getModule = class AtProtoWebHandler extends WebHandlerModule {
             if (!body) {
                 return this.webServer.fileNotFound(resp);
             }
-            return this.webServer.ok(resp, body, {
-                'Content-Type': 'text/x-ansi',
-                'Content-Length': String(body.length),
-                'Cache-Control': 'public, max-age=31536000, immutable',
-                'X-Content-Type-Options': 'nosniff',
-                'Content-Security-Policy': "default-src 'none'; sandbox",
-            });
+            return this._sendAsset(resp, body, 'text/x-ansi');
         });
     }
 

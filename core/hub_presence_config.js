@@ -21,7 +21,8 @@ exports.moduleInfo = {
 //  Off until they turn it on. The sysop can keep anyone off the hub
 //  (oputil.js user hub USERNAME withhold), whatever they choose here.
 //
-//  Views: MT1 status, HM2 [show, hide, back].
+//  Views: MT1 status, HM2 [show, hide, portrait, back]; "portrait" goes to
+//  the hubPortraitConfig menu (hub_portrait_config.js).
 //
 
 const FormIds = {
@@ -46,7 +47,7 @@ const Messages = {
     asAccount:
         'You are reported by your Bluesky account. Until you confirm this board at ' +
         'the hub, you appear there only by your user name here.',
-    choose: 'Choose "show" or "hide".',
+    choose: 'Choose "show" or "hide"; "portrait" for your picture there.',
     failed: 'That did not work. Try again, or press ESC to go back.',
 };
 

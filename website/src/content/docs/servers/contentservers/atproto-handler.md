@@ -86,6 +86,8 @@ With `atProto.enabled` off (the default), nothing AT related is loaded: the OAut
 | `atProto.hub.presence.enabled` | Boolean. Tell the hub which members are on, for those who chose to be shown. | `false` |
 | `atProto.hub.presence.includeLocalUsers` | Boolean. Also report members with no linked AT account, by user name. | `false` |
 | `atProto.hub.presence.hubIdleMinutes` | Number. Idle limit for a member busy in the hub's common space; see [Busy on the Hub](#busy-on-the-hub). `0` turns it off. | `30` |
+| `atProto.hub.portraits.enabled` | Boolean. Offer [members' portraits](#members-portraits) to the hub with presence reports. | `false` |
+| `atProto.hub.portraits.path` | String. The board's portrait gallery: absolute, or relative to the board's directory. | `art/portraits/` |
 | `atProto.webSignIn.enabled` | Boolean. Offer [web sign-in](#web-sign-in) at `/_enig/signin`. | `false` |
 | `atProto.webSignIn.sessionDays` | Number. How long a browser stays signed in. | `30` |
 | `atProto.webSignIn.allowedOrigins` | Array. Web origins, such as `"https://bbs.example.com"`, whose pages may use web sign-in besides the board's own web address. | `[]` |
@@ -463,9 +465,30 @@ atProto: {
 
 * **Each member chooses.** Being shown is off for every member until they turn it on, from the hub presence menu (`hubPresenceConfig` in the main menu template, behind a commented out `HP` command). A member set invisible on the board counts as not on.
 * **The sysop can keep anyone off the hub,** whatever they choose: `./oputil.js user hub USERNAME withhold` (and `allow` to undo). `./oputil.js user info USERNAME` shows both settings.
-* **What is sent:** for each member who chose it, their linked AT identity (DID), their user name here, when they joined, and whether they are on now. Nothing else. The hub uses this to show them, and to know they are a member of a board on it, which by default is what lets them into its common space. It is sent to the hub only, never published, and each report is the whole list, so a member who turns it off is gone from the next one.
+* **What is sent:** for each member who chose it, their linked AT identity (DID), their user name here, when they joined, and whether they are on now; with portraits on, the portrait they chose ([Members' Portraits](#members-portraits)). Nothing else. The hub uses this to show them, and to know they are a member of a board on it, which by default is what lets them into its common space. It is sent to the hub only, never published, and each report is the whole list, so a member who turns it off is gone from the next one.
 * **The hub decides how to show them.** A member is shown by their user name here, as "alice via coolbbs", until they sign in at the hub and confirm this board; then they appear as their own Bluesky account. With `includeLocalUsers`, members with no linked AT account are reported by user name, and the hub shows them as `alice@coolbbs` if its admin accepts them from this board.
 * **When:** after each login and logoff, a member's change of setting, and every minute, so the hub knows the board is still up. The token is sent only over `https://`, or `http://` to `127.0.0.1` for a hub on the same machine.
+
+### Members' Portraits
+A member shown on the hub can have a portrait there, drawn for them on its map: ANSI art or a PNG from the board's own gallery. Turn it on with:
+
+```hjson
+atProto: {
+    hub: {
+        portraits: {
+            enabled: true
+            //  the default; absolute, or relative to the board's directory
+            path: "art/portraits/"
+        }
+    }
+}
+```
+
+* **The gallery** is the files in that directory (not its subdirectories): ANSI art (`.ans`, `.asc`, up to 64 KB) and PNGs (up to 256 KB and 512 pixels a side). Anything else, or larger, isn't offered. They must be the board's to share: the hub may show them to anyone.
+* **Each member picks one** from the hub presence menu's "portrait" (the `hubPortraitConfig` menu in the main menu template): they see it drawn, then offer it always, or only while they are on this board; or pick "none". It's offered only while they are shown on the hub.
+* **The sysop can give anyone a portrait** made for them, from anywhere on the board's disk: `./oputil.js atproto portrait USERNAME path/to/art.ans` (`--on-leaf` for only while they are on; `none` takes it away). The file is copied into the gallery's `members/` directory, named by the user name and its hash, so it stays put. It's listed first on that member's screen, and only theirs.
+* **What is sent:** beside each member in the presence report, a claim: the slot (`portrait`), when to use it (`always` or `on-leaf`), a description (the art's SAUCE title, or its file name), a credit (its SAUCE author and group, if any), and the file's form, SHA-256, size and type. A member whose file is missing or no longer fits is reported without one, and the board logs why, once.
+* **The hub fetches the file** from `/assets/<sha256>` on the board's address, through its tunnel, as it does the splash screen, so the `atProto` web handler must be on (`contentServers.web.handlers.atProto.enabled`). Any file in the gallery, `members/` too, is served there by its hash, and nothing else. The hub checks it, keeps its own copy, and decides when to use it: someone who confirmed this board at the hub chooses it on their page there.
 
 ### Busy on the Hub
 A member doesn't need to be logged in to the board to take part in the hub's common space: the board's report is what vouches for them. But someone who has the board open and turns to the hub's page to chat looks idle to the board. So the hub, in its answer to each report, says which of the board's members are in its space now, and when they last did something there. While it does, the board counts that as activity, and gives them `atProto.hub.presence.hubIdleMinutes` (30 by default) from their last action on either side before logging them off. A window left open on the hub still frees its node in the end.
@@ -509,6 +532,6 @@ With presence on the hub set up, members can open the hub's common space from in
 | `/_enig/atproto/jwks.json` | Public mode only: the public half of the signing key. |
 | `/_enig/signin` | [Web sign-in](#web-sign-in) only: the start page (`GET`) and its form (`POST`). |
 | `/_enig/signout` | Web sign-in only: signs the browser out (`POST`). |
-| `/assets/<sha256>` | With publishing on: the [splash screen](#its-splash-screen) the sysop agreed to and the [emblem](#its-emblem) the listing names, and nothing else. |
+| `/assets/<sha256>` | With publishing on: the [splash screen](#its-splash-screen) the sysop agreed to and the [emblem](#its-emblem) the listing names; with portraits on, the files in the [portrait gallery](#members-portraits); and nothing else. |
 
-Behind a reverse proxy, forward `/_enig/handoff/` and `/_enig/atproto/`, for web sign-in `/_enig/signin` and `/_enig/signout`, and for the splash screen `/assets/`.
+Behind a reverse proxy, forward `/_enig/handoff/` and `/_enig/atproto/`, for web sign-in `/_enig/signin` and `/_enig/signout`, and for the splash screen and portraits `/assets/`.

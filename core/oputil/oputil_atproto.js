@@ -26,6 +26,7 @@ exports.handleAtProtoCommand = handleAtProtoCommand;
 //    invite-code add [--uses N] [--groups G1,G2] [--days N]
 //    invite-code list
 //    invite-code revoke ID
+//    portrait USER FILE|none [--on-leaf]
 //
 
 const Admission = () => require('../atproto/admission');
@@ -408,8 +409,8 @@ function dropDrafts() {
                 0 === found
                     ? 'No records under the draft names.'
                     : dryRun
-                    ? `${found} records under the draft names (without --dry-run, they are deleted).`
-                    : 'Done. Now start the board and connect its account again.'
+                      ? `${found} records under the draft names (without --dry-run, they are deleted).`
+                      : 'Done. Now start the board and connect its account again.'
             );
         });
     });
@@ -479,6 +480,55 @@ function post(text) {
     });
 }
 
+//
+//  portrait USER FILE|none [--on-leaf]: give a member a portrait for the hub
+//  (atProto.hub.portraits), copied from anywhere on disk into the gallery's
+//  members/ directory; none takes it away
+//
+function portrait(userName, source) {
+    const Portraits = require('../atproto/portraits.js');
+    const User = require('../user.js');
+    User.getUserIdAndName(String(userName), (err, userId) => {
+        if (err) {
+            return fail(`No such user: ${userName}`);
+        }
+        User.getUser(userId, (err, user) => {
+            if (err) {
+                return fail(`Could not load ${userName}: ${err.message}`);
+            }
+            if ('none' === String(source)) {
+                return Portraits.setPortrait(user, null, null, err => {
+                    if (err) {
+                        return fail(`Could not change it: ${err.message}`);
+                    }
+                    console.info(`${user.username} has no portrait now.`);
+                });
+            }
+            const available =
+                true === argv['on-leaf']
+                    ? Portraits.Available.onLeaf
+                    : Portraits.Available.always;
+            Portraits.copyIn(user, String(source), available, (err, info) => {
+                if (err) {
+                    return fail(`Could not give the portrait: ${err.message}`);
+                }
+                console.info(
+                    `${user.username}'s portrait is now ${info.name} in ${Portraits.galleryDir()} (${info.sha256.slice(0, 12)}), offered ${
+                        Portraits.Available.onLeaf === available
+                            ? 'only while they are on the board'
+                            : 'whenever the hub shows them'
+                    }.`
+                );
+                if (!Portraits.isEnabled()) {
+                    console.info(
+                        'Note: atProto.hub.portraits.enabled is off, so the hub is not offered it until it is on.'
+                    );
+                }
+            });
+        });
+    });
+}
+
 function handleAtProtoCommand() {
     if (true === argv.help) {
         return printUsageAndSetExitCode(getHelpFor('AtProto'), ExitCodes.SUCCESS);
@@ -496,6 +546,7 @@ function handleAtProtoCommand() {
         assets: publishArt,
         objects: publishLiveObjects,
         'drop-drafts': dropDrafts,
+        portrait: () => (action && undefined !== arg ? portrait(action, arg) : usage()),
         //  the rest of the words, so quotes are optional
         post: () => {
             const text = argv._.slice(2).map(String).join(' ');

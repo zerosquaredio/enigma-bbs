@@ -1961,6 +1961,25 @@
                                 "^_": true
                             },
                             "additionalProperties": false
+                        },
+                        "portraits": {
+                            "type": "object",
+                            "properties": {
+                                "enabled": {
+                                    "description": "Offer members' portraits to the hub with presence reports: each member may pick one from the board's gallery, and the hub fetches it from /assets/<sha256>.",
+                                    "type": "boolean",
+                                    "default": false
+                                },
+                                "path": {
+                                    "description": "The board's portrait gallery: ANSI art (.ans, .asc; up to 64 KB) and PNGs (up to 256 KB and 512x512), absolute or relative to the board's directory. Portraits the sysop gives single members (oputil.js atproto portrait) go in its members/ directory.",
+                                    "type": "string",
+                                    "default": "art/portraits/"
+                                }
+                            },
+                            "patternProperties": {
+                                "^_": true
+                            },
+                            "additionalProperties": false
                         }
                     },
                     "patternProperties": {

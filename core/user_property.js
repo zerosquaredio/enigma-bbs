@@ -111,6 +111,8 @@ module.exports = {
     AtProtoHandle: 'atproto_handle', //  Handle at last AT login; display only, never used for lookup
     AtProtoHubPresence: 'atproto_hub_presence', //  '1': the member chose to be shown on the board's hub
     AtProtoHubWithheld: 'atproto_hub_withheld', //  '1': the sysop keeps this member off the hub
+    AtProtoHubPortrait: 'atproto_hub_portrait', //  the member's portrait for the hub: its path in the gallery (atproto/portraits.js)
+    AtProtoHubPortraitAvailable: 'atproto_hub_portrait_available', //  'always' (default), or 'on-leaf': only while they are on the board
 
     PublicActivityPubSigningKey: 'public_key_activitypub_sign_rsa_pem', // RSA public key for ActivityPub signing
     PrivateActivityPubSigningKey: 'private_key_activitypub_sign_rsa_pem', // RSA private key (corresponding to PublicActivityPubSigningKey)

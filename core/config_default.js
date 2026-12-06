@@ -815,6 +815,18 @@ module.exports = () => {
                     //  here or there (0: users.idleLogoutSeconds as usual)
                     hubIdleMinutes: 30,
                 },
+                //  members' portraits for the hub's map: the board's gallery
+                //  of ANSI art (.ans, .asc; up to 64 KB) and PNGs (up to
+                //  256 KB and 512x512), from which each member may pick one
+                //  on their hub presence screen. Offered with presence
+                //  reports, and served at /assets/<sha256> for the hub
+                portraits: {
+                    enabled: false,
+                    //  absolute, or relative to the board's directory; the
+                    //  sysop's portraits for single members (oputil.js
+                    //  atproto portrait) go in its members/ directory
+                    path: 'art/portraits/',
+                },
             },
 
             //  "Sign in with Bluesky" on the web server's /_enig/signin page,

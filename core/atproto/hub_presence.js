@@ -17,13 +17,16 @@
 //
 //  Members are reported by their linked AT identity (DID). With
 //  includeLocalUsers, those without one are reported by user name too; the
-//  hub decides whether to show them (as alice@board).
+//  hub decides whether to show them (as alice@board). With
+//  atProto.hub.portraits, a member with a portrait has it claimed beside
+//  them (portraits.js).
 //
 
 //  ENiGMA½
 const Config = require('../config.js').get;
 const UserProps = require('../user_property.js');
 const Log = require('../logger.js').log;
+const Portraits = require('./portraits.js');
 
 //  deps
 const _ = require('lodash');
@@ -171,13 +174,19 @@ function buildReport(settings, cb) {
                 return cb(null, report);
             }
             deps_.loadUser(userIds[i], (err, user) => {
-                if (!err && user) {
-                    const entry = memberEntry(user, online, settings);
-                    if (entry) {
-                        members.push(entry);
-                    }
+                const entry = !err && user ? memberEntry(user, online, settings) : null;
+                if (!entry) {
+                    return setImmediate(next, i + 1);
                 }
-                return setImmediate(next, i + 1);
+                //  and their portrait, when the board offers portraits
+                //  (portraits.js): a claim the hub fetches by its hash
+                return Portraits.claimFor(user, claim => {
+                    if (claim) {
+                        entry.assets = [claim];
+                    }
+                    members.push(entry);
+                    return setImmediate(next, i + 1);
+                });
             });
         };
         return next(0);

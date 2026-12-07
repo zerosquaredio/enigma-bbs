@@ -160,6 +160,67 @@ describe('Sign-on from the hub', () => {
         assert.equal(await lookUp(HubSignOn, headers()), null);
     });
 
+    it('asks about its sign-on session when there is no ticket, as on a reconnect', async () => {
+        const Session = 'S'.repeat(43);
+        const only = headers({ cookie: `hub_signon_session=${Session}` });
+        assert.equal(HubSignOn.sessionOf(only), Session);
+        assert.equal(HubSignOn.carriesSignOn(only), true);
+        assert.equal(
+            HubSignOn.carriesSignOn({ cookie: 'hub_signon_session=short' }),
+            false
+        );
+        assert.deepEqual(await lookUp(HubSignOn, only), {
+            did: 'did:plc:alice',
+            handle: 'alice.test',
+            portal: null,
+            viaHub: true,
+        });
+        assert.deepEqual(JSON.parse(asked[0].options.body), {
+            bbs: 'coolbbs',
+            session: Session,
+        });
+
+        //  both: the ticket first, and the session only if the hub refuses it
+        asked = [];
+        const both = headers({
+            cookie: `hub_signon=${Ticket}; hub_signon_session=${Session}`,
+        });
+        assert.ok(await lookUp(HubSignOn, both));
+        assert.equal(asked.length, 1, 'the ticket was enough');
+        assert.equal(JSON.parse(asked[0].options.body).ticket, Ticket);
+
+        asked = [];
+        HubSignOn._setFetch((url, options) => {
+            asked.push({ url, options });
+            const body = JSON.parse(options.body);
+            const ok = !!body.session;
+            return Promise.resolve({
+                ok,
+                status: ok ? 200 : 404,
+                text: () =>
+                    Promise.resolve(
+                        JSON.stringify(ok ? { did: 'did:plc:alice' } : { error: 'No.' })
+                    ),
+            });
+        });
+        assert.equal((await lookUp(HubSignOn, both)).did, 'did:plc:alice');
+        assert.deepEqual(
+            asked.map(a => Object.keys(JSON.parse(a.options.body)).sort().join()),
+            ['bbs,ticket', 'bbs,session']
+        );
+
+        //  and not from another site's page
+        asked = [];
+        assert.equal(
+            await lookUp(
+                HubSignOn,
+                headers({ cookie: only.cookie, origin: 'https://evil.example' })
+            ),
+            null
+        );
+        assert.equal(asked.length, 0);
+    });
+
     it('is nobody while off, or with no ticket', async () => {
         assert.equal(await lookUp(HubSignOn, headers({ cookie: 'other=1' })), null);
         testConfig.atProto.hub.signOn = false;

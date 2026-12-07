@@ -212,13 +212,12 @@ class WebSocketClient extends TelnetClient {
 
         //
         //  A browser signed in on the board's web sign-in page carries its
-        //  cookie here, and one sent by the board's hub a sign-on ticket
-        //  (core/atproto/hub_sign_on.js), tried first. Look them up while the
+        //  cookie here, and one sent by the board's hub a sign-on ticket or
+        //  session (core/atproto/hub_sign_on.js), tried first. Look them up while the
         //  terminal negotiates; the first menu is chosen once both are done
         //  (see _clientReady()).
         //
-        const hubTicket =
-            HubSignOn.isEnabled() && null !== HubSignOn.ticketOf(req.headers);
+        const hubTicket = HubSignOn.isEnabled() && HubSignOn.carriesSignOn(req.headers);
         this.webSignInPending = hubTicket || WebSignIn.isEnabled();
         if (this.webSignInPending) {
             const fromWeb = cb =>

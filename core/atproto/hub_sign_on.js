@@ -23,6 +23,14 @@
 //  give a board the bare "atproto" scope alone (identity), so the board
 //  misses nothing it would have had from its own sign-in.
 //
+//  The hub also sets a sign-on session cookie, hub_signon_session, beside
+//  the ticket: when enig-term reconnects, or its page is reloaded, there is
+//  no ticket left, and the board asks the hub about the session instead
+//  (the same request, { bbs, session }). The hub answers while the session
+//  and the hub session it came from last (up to 12 hours), and while the
+//  person still lets the hub sign them in; signing out of the hub ends it.
+//  A reconnect starts at the usual first menu, not a portal's.
+//
 //  Checks: the connection comes from the board's own address at the hub (or
 //  another of its web sign-in origins), so no other site's page can use a
 //  cookie; anything that fails leaves the connection to log in as usual.
@@ -38,10 +46,13 @@ const WebSignIn = require('./web_sign_in.js');
 const _ = require('lodash');
 
 exports.TicketCookieName = 'hub_signon';
+exports.SessionCookieName = 'hub_signon_session';
 exports.RedeemPath = '/api/bbs/signon';
 
 exports.isEnabled = isEnabled;
 exports.ticketOf = ticketOf;
+exports.sessionOf = sessionOf;
+exports.carriesSignOn = carriesSignOn;
 exports.boardOrigin = boardOrigin;
 exports.identityForConnection = identityForConnection;
 
@@ -76,6 +87,19 @@ function ticketOf(headers) {
     return _.isString(ticket) && TicketRe.test(ticket) ? ticket : null;
 }
 
+//  The sign-on session a WebSocket upgrade request carries, or null
+function sessionOf(headers) {
+    const session = WebSignIn.parseCookies(_.get(headers, 'cookie'))[
+        exports.SessionCookieName
+    ];
+    return _.isString(session) && TicketRe.test(session) ? session : null;
+}
+
+//  Whether a WebSocket upgrade request carries either
+function carriesSignOn(headers) {
+    return null !== ticketOf(headers) || null !== sessionOf(headers);
+}
+
 //
 //  The board's own address at its hub: https://<name>.<the hub's host>,
 //  where the hub serves the board's page and enig-term. A hub on 127.0.0.1
@@ -103,6 +127,8 @@ function isAllowedOrigin(origin) {
 //
 //  Who a WebSocket connection is signed in as by the hub, from its upgrade
 //  request's |headers|: calls back with { did, handle } or null. Never fails.
+//  Its ticket first (it may carry a portal); failing that, its sign-on
+//  session.
 //
 function identityForConnection(headers, cb) {
     const none = () => setImmediate(() => cb(null, null));
@@ -110,7 +136,8 @@ function identityForConnection(headers, cb) {
         return none();
     }
     const ticket = ticketOf(headers);
-    if (!ticket) {
+    const session = sessionOf(headers);
+    if (!ticket && !session) {
         return none();
     }
     const origin = _.get(headers, 'origin');
@@ -121,7 +148,18 @@ function identityForConnection(headers, cb) {
         );
         return none();
     }
+    const bySession = () => (session ? ask({ session }, cb) : cb(null, null));
+    if (!ticket) {
+        return bySession();
+    }
+    return ask({ ticket }, (err, identity) =>
+        identity ? cb(null, identity) : bySession()
+    );
+}
 
+//  The hub's answer about a ticket or a session: { did, handle, portal,
+//  viaHub } or null
+function ask(what, cb) {
     const { settings } = hubSettings();
     fetchImpl(new URL(exports.RedeemPath, settings.origin).toString(), {
         method: 'POST',
@@ -129,7 +167,7 @@ function identityForConnection(headers, cb) {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${settings.token}`,
         },
-        body: JSON.stringify({ bbs: settings.name, ticket }),
+        body: JSON.stringify({ bbs: settings.name, ...what }),
         redirect: 'error',
         signal: AbortSignal.timeout(RequestTimeoutMs),
     }).then(
@@ -139,7 +177,9 @@ function identityForConnection(headers, cb) {
                     //  used, expired, or not for this board: log in as usual
                     Log.info(
                         { status: res.status },
-                        'Hub sign-on: the hub did not take the ticket'
+                        what.session
+                            ? 'Hub sign-on: the hub did not take the session'
+                            : 'Hub sign-on: the hub did not take the ticket'
                     );
                     return cb(null, null);
                 }
@@ -156,7 +196,12 @@ function identityForConnection(headers, cb) {
                     Log.warn('Hub sign-on: the hub answered with no DID');
                     return cb(null, null);
                 }
-                Log.info({ did }, 'Hub sign-on: signed in by the hub');
+                Log.info(
+                    { did },
+                    what.session
+                        ? 'Hub sign-on: signed in again by the hub'
+                        : 'Hub sign-on: signed in by the hub'
+                );
                 return cb(null, {
                     did,
                     handle: _.isString(handle) && handle ? handle : null,

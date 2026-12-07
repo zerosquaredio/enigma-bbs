@@ -1,0 +1,215 @@
+/* jslint node: true */
+'use strict';
+
+//
+//  The board's manifest (the hub's build_board_manifest.md): one record,
+//  key self, listing every file of what the board needs a hub to set up by
+//  default, each by its SHA-256, size and kind, and what it is for. The hub
+//  fetches each from the board itself, through its tunnel, by
+//  nexus.cyberspace.leaf.getFile, and keeps a copy under its own limits; so
+//  every file listed is served here (lookup()) while it is listed.
+//
+//  Built from what the board publishes: its art, models (and their
+//  pictures), programs (and their sources) and types (assets.js), and its
+//  splash screen and emblem when they are offered. Written only when it
+//  changes.
+//
+const Config = require('../config').get;
+const AtProtoOAuth = require('./oauth_client');
+const Splash = require('./splash');
+const HubProtocols = require('./hub_protocols');
+const { manifestTypes, DefaultNsidPrefix } = require('./const');
+
+const _ = require('lodash');
+const crypto = require('crypto');
+const fs = require('fs');
+
+exports.MaxFiles = 500;
+exports.entriesOf = entriesOf;
+exports.artEntries = artEntries;
+exports.buildManifest = buildManifest;
+exports.publishManifest = publishManifest;
+exports.lookup = lookup;
+exports.listed = () => [...served.values()];
+exports._reset = () => served.clear();
+
+const AnsiMediaType = 'text/x-ansi';
+
+//  The files the manifest lists now, by hash: { sha256, size, kind,
+//  mediaType, for, path }
+const served = new Map();
+
+function nsidPrefix(config = Config()) {
+    return _.get(config, 'atProto.publishing.nsidPrefix') || DefaultNsidPrefix;
+}
+
+//  "1.0" from "board=1.0"
+const versionOf = said => String(said).split('=')[1];
+
+//  The kind of a piece's main file
+function kindOf(f) {
+    if (f.piece.model) {
+        return 'model';
+    }
+    if (f.piece.program) {
+        return 'program';
+    }
+    if (f.piece.type) {
+        return 'type';
+    }
+    return AnsiMediaType === f.file.mediaType ? 'ansi' : 'picture';
+}
+
+const entry = (file, kind, forWhat) => ({
+    sha256: file.sha256,
+    size: file.size,
+    kind,
+    mediaType: file.mediaType,
+    for: forWhat,
+    path: file.path,
+});
+
+//
+//  The manifest's entries for the pieces publishAssets() found (each
+//  { piece, file }, with { image } for a model and { sources } for a
+//  program), each for its asset record, at://<did>/<item type>/<its hash>
+//
+function entriesOf(found, did, itemType) {
+    const out = [];
+    for (const f of found) {
+        if (!f || !f.file) {
+            continue;
+        }
+        const record = `at://${did}/${itemType}/${f.file.sha256}`;
+        out.push(entry(f.file, kindOf(f), record));
+        if (f.image) {
+            out.push(entry(f.image, 'picture', record));
+        }
+        for (const source of f.sources || []) {
+            out.push(entry(source, 'source', record));
+        }
+    }
+    return out;
+}
+
+//  The splash screen and emblem, as entries, when they are offered: the
+//  splash only as the sysop agreed to it, by its hash, as it is served
+function artEntries(account, config, cb) {
+    return Splash.find(config, splash => {
+        const out = [];
+        if (
+            splash &&
+            true === account.splashShown &&
+            splash.sha256 === account.splashSha256
+        ) {
+            out.push(entry({ ...splash, mediaType: AnsiMediaType }, 'ansi', 'splash'));
+        }
+        if (!Splash.emblemNamed(config)) {
+            return cb(out);
+        }
+        return Splash.findEmblem(config, emblem => {
+            if (emblem) {
+                out.push(
+                    entry({ ...emblem, mediaType: AnsiMediaType }, 'ansi', 'emblem')
+                );
+            }
+            return cb(out);
+        });
+    });
+}
+
+//  The record: each file once, the first entry for it kept, at most MaxFiles
+function buildManifest(entries, config = Config(), now = new Date()) {
+    const seen = new Set();
+    const files = [];
+    for (const e of entries) {
+        if (seen.has(e.sha256) || files.length >= exports.MaxFiles) {
+            continue;
+        }
+        seen.add(e.sha256);
+        files.push(
+            _.omitBy(
+                {
+                    sha256: e.sha256,
+                    size: e.size,
+                    kind: e.kind,
+                    mediaType: e.mediaType,
+                    for: e.for,
+                },
+                _.isUndefined
+            )
+        );
+    }
+    return {
+        $type: manifestTypes(nsidPrefix(config)).manifest,
+        protocols: [HubProtocols.Board, HubProtocols.Leaf].map(said => ({
+            name: said.split('=')[0],
+            version: versionOf(said),
+        })),
+        files,
+        totalBytes: files.reduce((sum, f) => sum + f.size, 0),
+        updatedAt: now.toISOString(),
+    };
+}
+
+//  Whether two manifests say the same, whenever written
+const same = (a, b) =>
+    !!a && !!b && _.isEqual(_.omit(a, ['updatedAt']), _.omit(b, ['updatedAt']));
+
+//
+//  Publish the manifest for |entries| (entriesOf()) and the board's splash
+//  and emblem; from now on the files it lists are served. Written only when
+//  it differs from the one published. cb(err)
+//
+function publishManifest(account, entries, cb) {
+    const config = Config();
+    return artEntries(account, config, art => {
+        const all = [...art, ...entries];
+        served.clear();
+        for (const e of all) {
+            if (!served.has(e.sha256) && served.size < exports.MaxFiles) {
+                served.set(e.sha256, e);
+            }
+        }
+        const record = buildManifest(all, config);
+        const collection = record.$type;
+        return AtProtoOAuth.boardRequest(
+            account.did,
+            'GET',
+            'com.atproto.repo.getRecord',
+            { repo: account.did, collection, rkey: 'self' },
+            (err, existing) => {
+                //  none yet (or not readable): write it
+                if (!err && same(_.get(existing, 'value'), record)) {
+                    return cb(null);
+                }
+                return AtProtoOAuth.boardRequest(
+                    account.did,
+                    'POST',
+                    'com.atproto.repo.putRecord',
+                    { repo: account.did, collection, rkey: 'self', record },
+                    err => cb(err || null)
+                );
+            }
+        );
+    });
+}
+
+//
+//  A file the manifest lists, by its hash: cb({ body, mediaType }) or
+//  cb(null). The splash and emblem are left to the splash handler, which
+//  checks the sysop's agreement each time. The file is read again, and
+//  only served if it is still the one listed.
+//
+function lookup(sha256, cb) {
+    const e = served.get(String(sha256).toLowerCase());
+    if (!e || !e.path || 'splash' === e.for || 'emblem' === e.for) {
+        return setImmediate(() => cb(null));
+    }
+    return fs.readFile(e.path, (err, body) => {
+        if (err || crypto.createHash('sha256').update(body).digest('hex') !== e.sha256) {
+            return cb(null);
+        }
+        return cb({ body, mediaType: e.mediaType || 'application/octet-stream' });
+    });
+}

@@ -8,6 +8,7 @@ const WebSignIn = require('../../../atproto/web_sign_in');
 const BrowserHandoff = require('../../../browser_handoff');
 const Splash = require('../../../atproto/splash');
 const Portraits = require('../../../atproto/portraits');
+const Manifest = require('../../../atproto/manifest');
 const {
     CallbackRoutePath,
     ClientMetadataRoutePath,
@@ -76,7 +77,8 @@ exports.getModule = class AtProtoWebHandler extends WebHandlerModule {
         //  the board's splash screen, for its hub (core/atproto/splash.js):
         //  only the file its splash is now, by its hash, and only while the
         //  sysop lets the hub show it; and members' portraits
-        //  (core/atproto/portraits.js), the gallery's files by their hashes
+        //  (core/atproto/portraits.js), the gallery's files by their hashes;
+        //  and every file the board's manifest lists (core/atproto/manifest.js)
         if (AtProtoOAuth.isPublishingEnabled() || Portraits.isEnabled()) {
             this.webServer.addRoute({
                 method: 'GET',
@@ -123,10 +125,15 @@ exports.getModule = class AtProtoWebHandler extends WebHandlerModule {
             return this.webServer.fileNotFound(resp);
         }
         return Portraits.lookup(match[1], found => {
-            if (!found) {
-                return this._splashHandler(req, resp);
+            if (found) {
+                return this._sendAsset(resp, found.body, found.mediaType);
             }
-            return this._sendAsset(resp, found.body, found.mediaType);
+            //  a file the board's manifest lists (core/atproto/manifest.js)
+            return Manifest.lookup(match[1], listed =>
+                listed
+                    ? this._sendAsset(resp, listed.body, listed.mediaType)
+                    : this._splashHandler(req, resp)
+            );
         });
     }
 

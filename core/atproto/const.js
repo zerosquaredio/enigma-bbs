@@ -62,6 +62,13 @@ exports.placeTypes = (nsidPrefix = exports.DefaultNsidPrefix) => ({
     place: named(nsidPrefix, 'world.place', 'world.place'),
 });
 
+//  The board's manifest (the hub's build_board_manifest.md): every file of
+//  what it needs a hub to set up, by hash, which the hub fetches from the
+//  board itself
+exports.manifestTypes = (nsidPrefix = exports.DefaultNsidPrefix) => ({
+    manifest: named(nsidPrefix, 'leaf.manifest', 'leaf.manifest'),
+});
+
 //
 //  A permission set: a Lexicon (type permission-set) naming record types,
 //  asked for as one permission, include:<its name>. It can only name types
@@ -116,6 +123,7 @@ exports.boardScope = (nsidPrefix = exports.DefaultNsidPrefix, permissionSet = nu
         `repo:${assets.catalogue}`,
         `repo:${exports.objectTypes(nsidPrefix).object}`,
         `repo:${exports.placeTypes(nsidPrefix).place}`,
+        `repo:${exports.manifestTypes(nsidPrefix).manifest}`,
         'blob:*/*',
     ].join(' ');
 };
@@ -133,10 +141,11 @@ exports.permissionWords = (scope, nsidPrefix = exports.DefaultNsidPrefix) => {
         [`repo:${assets.view}`]: 'its view',
         [`repo:${exports.objectTypes(nsidPrefix).object}`]: 'its live objects',
         [`repo:${exports.placeTypes(nsidPrefix).place}`]: 'its rooms',
+        [`repo:${exports.manifestTypes(nsidPrefix).manifest}`]: 'its manifest',
         'blob:*/*': 'files for its art',
     };
     if (!words[scope] && scope.startsWith('include:')) {
-        return 'its listing, status, art, live objects and rooms';
+        return 'its listing, status, art, live objects, rooms and manifest';
     }
     return words[scope] || scope;
 };

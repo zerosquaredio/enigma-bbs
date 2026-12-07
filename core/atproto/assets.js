@@ -1232,6 +1232,12 @@ function publishAssets(cb) {
                         };
                     }
                 }
+                //  every listed file, for the board's manifest (manifest.js)
+                result.files = require('./manifest').entriesOf(
+                    [...byHash.values()],
+                    account.did,
+                    types.item
+                );
                 const add = [...byHash.values()].filter(f => !unchanged(f));
                 const refs = [...byHash.keys()]
                     .filter(hash => unchanged(byHash.get(hash)))

@@ -13,6 +13,7 @@ const {
     recordTypes,
     objectTypes,
     placeTypes,
+    manifestTypes,
     DefaultNsidPrefix,
     PostCollection,
     boardScope,
@@ -289,6 +290,7 @@ function artMissing() {
     const later = [
         `repo:${objectTypes(prefix).object}`,
         `repo:${placeTypes(prefix).place}`,
+        `repo:${manifestTypes(prefix).manifest}`,
     ];
     const missing = publishMissing();
     return missing ? missing.filter(scope => !later.includes(scope)) : missing;
@@ -1007,23 +1009,44 @@ function publishContent(cb) {
     if (!account || (artMissing() || []).length) {
         return setImmediate(() => cb());
     }
-    return require('./assets').publishAssets(err => {
+    return require('./assets').publishAssets((err, published) => {
         if (err) {
             Log.warn({ error: err.message }, 'Could not publish the board art');
         }
         const prefix = nsidPrefix(Config());
         const object = `repo:${objectTypes(prefix).object}`;
         const place = `repo:${placeTypes(prefix).place}`;
-        const missing = publishMissing() || [object, place];
+        const manifest = `repo:${manifestTypes(prefix).manifest}`;
+        const missing = publishMissing() || [object, place, manifest];
+        //  the manifest last, naming the files of what was published; not
+        //  when the art couldn't be read, so it never lists less than there is
+        const files = () => {
+            if (err || !published || missing.includes(manifest)) {
+                return cb();
+            }
+            return require('./manifest').publishManifest(
+                account,
+                published.files || [],
+                err => {
+                    if (err) {
+                        Log.warn(
+                            { error: err.message },
+                            'Could not publish the board manifest'
+                        );
+                    }
+                    return cb();
+                }
+            );
+        };
         const rooms = () => {
             if (missing.includes(place)) {
-                return cb();
+                return files();
             }
             return require('./places').publishPlaces(err => {
                 if (err) {
                     Log.warn({ error: err.message }, 'Could not publish the board rooms');
                 }
-                return cb();
+                return files();
             });
         };
         if (missing.includes(object)) {

@@ -408,6 +408,7 @@ describe("AT publishing: the board's splash screen", () => {
                 'repo:nexus.cyberspace.dev.asset.catalogue',
                 'repo:nexus.cyberspace.dev.object',
                 'repo:nexus.cyberspace.dev.world.place',
+                'repo:nexus.cyberspace.dev.leaf.manifest',
                 'blob:*/*',
             ]);
             const { boardScope } = require('../core/atproto/const.js');
@@ -435,7 +436,7 @@ describe("AT publishing: the board's splash screen", () => {
                 );
                 assert.equal(
                     permissionWords(`include:${Set}`),
-                    'its listing, status, art, live objects and rooms'
+                    'its listing, status, art, live objects, rooms and manifest'
                 );
                 //  a name that isn't one: each type by name, as without
                 assert.equal(
@@ -490,8 +491,15 @@ describe("AT publishing: the board's splash screen", () => {
                 assert.equal(objectTypes(Final).object, 'nexus.cyberspace.world.object');
                 assert.equal(placeTypes(Final).place, 'nexus.cyberspace.world.place');
                 //  the drafts stay as they were
-                assert.equal(objectTypes().object, 'nexus.cyberspace.world.object', 'the default');
-                assert.equal(objectTypes('nexus.cyberspace.dev').object, 'nexus.cyberspace.dev.object');
+                assert.equal(
+                    objectTypes().object,
+                    'nexus.cyberspace.world.object',
+                    'the default'
+                );
+                assert.equal(
+                    objectTypes('nexus.cyberspace.dev').object,
+                    'nexus.cyberspace.dev.object'
+                );
                 assert.equal(objectTypes('x.test').object, 'x.test.object');
             });
 
@@ -507,7 +515,11 @@ describe("AT publishing: the board's splash screen", () => {
                 grant(
                     'atproto repo?collection=nexus.cyberspace.leaf.listing&collection=nexus.cyberspace.leaf.status repo:app.bsky.feed.post blob:*/*'
                 );
-                assert.deepEqual(Publishing.missingPermissions(), [], 'the set, as the types it names');
+                assert.deepEqual(
+                    Publishing.missingPermissions(),
+                    [],
+                    'the set, as the types it names'
+                );
             });
 
             it("doesn't take the draft names' grant for the final set", async () => {

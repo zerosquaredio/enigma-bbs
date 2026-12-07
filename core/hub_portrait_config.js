@@ -28,7 +28,8 @@ exports.moduleInfo = {
 //
 //  Forms:
 //    menu:   MT1 status, VM2 the portraits ("none" first)
-//    choose: TL1 the portrait's name, HM2 [always, while here, cancel]
+//    choose: TL1 the portrait's name, VM2 [as long as they're logged in to
+//            the hub (always), only while on this BBS (on-leaf), cancel]
 //
 
 const FormIds = {
@@ -53,8 +54,8 @@ const Messages = {
     current: (name, available) =>
         `Your portrait: ${name}, ${
             Portraits.Available.onLeaf === available
-                ? 'shown only while you are on this board.'
-                : 'shown whenever the hub shows you.'
+                ? "your icon on the hub's map only while you're logged in to this BBS."
+                : "your icon on the hub's map as long as you're logged in to the hub."
         }`,
     missing: name => `Your portrait (${name}) is no longer here: pick another.`,
     empty: 'The board has no portraits to choose from yet.',

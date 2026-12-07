@@ -1241,14 +1241,19 @@
                         TL1: {
                             width: 60
                         }
-                        HM2: {
+                        //  one a line: together they are wider than
+                        //  the screen
+                        VM2: {
                             argName: answer
-                            items: [ "always", "only while I'm here", "cancel" ]
+                            items: [
+                                "as long as I'm logged in to the hub"
+                                "only while I'm logged in to this BBS"
+                                "cancel"
+                            ]
                             focus: true
                             submit: true
                             styleSGR1: "|00|08"
                             styleSGR2: "|00|15"
-                            focusTextStyle: upper
                         }
                     }
                     submit: {

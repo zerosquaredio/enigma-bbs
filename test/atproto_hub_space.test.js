@@ -786,7 +786,7 @@ describe('The hub space door', () => {
                     method: options.method || 'GET',
                     auth: options.headers.Authorization,
                 });
-                if (String(url).includes('/api/bbs/chat/token')) {
+                if (String(url).includes('/xrpc/nexus.cyberspace.board.getChatTicket')) {
                     return new Response(
                         JSON.stringify({
                             token: 'tok',
@@ -838,7 +838,7 @@ describe('The hub space door', () => {
             chat.start();
             await until(() => status.includes('connected'), 'joining the room');
             assert.deepEqual(asked[0], {
-                url: `${origin}/api/bbs/chat/token?bbs=coolbbs&did=${encodeURIComponent(Alice)}`,
+                url: `${origin}/xrpc/nexus.cyberspace.board.getChatTicket?bbs=coolbbs&did=${encodeURIComponent(Alice)}`,
                 method: 'POST',
                 auth: 'Bearer hub_secret',
             });
@@ -872,7 +872,7 @@ describe('The hub space door', () => {
 
         it('hides what someone the member muted says', async () => {
             HubSpace._setFetch(async url => {
-                if (String(url).includes('/api/bbs/chat/token')) {
+                if (String(url).includes('/xrpc/nexus.cyberspace.board.getChatTicket')) {
                     return new Response(
                         JSON.stringify({
                             token: 'tok',
@@ -950,7 +950,7 @@ describe('The hub space door', () => {
             );
             assert.deepEqual(reply, { status: 403, body: { error: 'No.' } });
             assert.deepEqual(asked[0], {
-                url: `${origin}/api/bbs/mute?bbs=coolbbs&did=${encodeURIComponent(Alice)}`,
+                url: `${origin}/xrpc/nexus.cyberspace.board.mute?bbs=coolbbs&did=${encodeURIComponent(Alice)}`,
                 method: 'POST',
                 auth: 'Bearer hub_secret',
                 body: JSON.stringify({ person: `person:${Bob}`, mute: true }),

@@ -1,6 +1,8 @@
 /* jslint node: true */
 'use strict';
 
+const Protocols = require('./hub_protocols');
+
 //
 //  The hub's common space inside the board (F19): what the hub_space menu
 //  module shows, kept apart from the screen so it can be tested.
@@ -30,11 +32,13 @@ const EventEmitter = require('events');
 const WebSocket = require('ws');
 
 exports.LivePath = '/api/bbs/live';
-exports.ChatTokenPath = '/api/bbs/chat/token';
-exports.ChatPeoplePath = '/api/bbs/chat/people';
-exports.MutePath = '/api/bbs/mute';
-exports.MutesPath = '/api/bbs/mutes';
-exports.ReportPath = '/api/bbs/report';
+//  the board's calls by their XRPC names (the hub's versioned interfaces);
+//  the two WebSockets keep their paths
+exports.ChatTokenPath = Protocols.Xrpc.getChatTicket;
+exports.ChatPeoplePath = Protocols.Xrpc.listChatPeople;
+exports.MutePath = Protocols.Xrpc.mute;
+exports.MutesPath = Protocols.Xrpc.listMutes;
+exports.ReportPath = Protocols.Xrpc.report;
 exports.LiveVersion = 1;
 //  closed by the hub because access ended: don't just reconnect
 exports.AccessEnded = 4403;
@@ -138,7 +142,10 @@ function hubCall(settings, query, method, path, body) {
     return fetchImpl(`${settings.origin}${path}?${query.toString()}`, {
         method,
         headers: Object.assign(
-            { Authorization: `Bearer ${settings.token}` },
+            {
+                Authorization: `Bearer ${settings.token}`,
+                [Protocols.Header]: Protocols.Board,
+            },
             body ? { 'Content-Type': 'application/json' } : {}
         ),
         body: body ? JSON.stringify(body) : undefined,
@@ -146,10 +153,15 @@ function hubCall(settings, query, method, path, body) {
         signal: AbortSignal.timeout(RequestTimeoutMs),
     }).then(res =>
         res.json().then(
-            json => ({
-                status: res.status,
-                body: json && 'object' === typeof json ? json : {},
-            }),
+            json => {
+                const body = json && 'object' === typeof json ? json : {};
+                //  the hub's words, where callers look for them: by XRPC
+                //  name an error is {error: a name, message: the words}
+                if (!res.ok && 'string' === typeof body.message) {
+                    body.error = body.message;
+                }
+                return { status: res.status, body };
+            },
             () => ({ status: res.status, body: {} })
         )
     );
@@ -807,7 +819,10 @@ class HubLive extends EventEmitter {
             return;
         }
         const ws = new WebSocket(wsUrl(this.settings, exports.LivePath, this.query), {
-            headers: { Authorization: `Bearer ${this.settings.token}` },
+            headers: {
+                Authorization: `Bearer ${this.settings.token}`,
+                [Protocols.Header]: `${Protocols.Board}, ${Protocols.Space}`,
+            },
             perMessageDeflate: false,
             maxPayload: MaxFrame,
             handshakeTimeout: RequestTimeoutMs,
@@ -1005,7 +1020,10 @@ class HubChat extends EventEmitter {
     request(method, url) {
         return fetchImpl(url, {
             method,
-            headers: { Authorization: `Bearer ${this.settings.token}` },
+            headers: {
+                Authorization: `Bearer ${this.settings.token}`,
+                [Protocols.Header]: Protocols.Board,
+            },
             redirect: 'error',
             signal: AbortSignal.timeout(RequestTimeoutMs),
         });
@@ -1027,7 +1045,7 @@ class HubChat extends EventEmitter {
                         ) {
                             return this.end(
                                 clean(
-                                    (body && body.error) ||
+                                    Protocols.reasonOf(body, null) ||
                                         'The hub does not let you chat right now.'
                                 )
                             );
@@ -1053,7 +1071,10 @@ class HubChat extends EventEmitter {
         this.ticket = ticket;
         this.labels.set(ticket.did, clean(ticket.label, 80));
         const ws = new WebSocket(wsUrl(this.settings, ticket.path, this.query), {
-            headers: { Authorization: `Bearer ${this.settings.token}` },
+            headers: {
+                Authorization: `Bearer ${this.settings.token}`,
+                [Protocols.Header]: Protocols.Board,
+            },
             perMessageDeflate: false,
             maxPayload: 64 * 1024,
             handshakeTimeout: RequestTimeoutMs,
@@ -1282,7 +1303,10 @@ class HubChat extends EventEmitter {
         fetchImpl(
             `${this.settings.origin}${exports.ChatPeoplePath}?${query.toString()}`,
             {
-                headers: { Authorization: `Bearer ${this.settings.token}` },
+                headers: {
+                    Authorization: `Bearer ${this.settings.token}`,
+                    [Protocols.Header]: Protocols.Board,
+                },
                 redirect: 'error',
                 signal: AbortSignal.timeout(RequestTimeoutMs),
             }

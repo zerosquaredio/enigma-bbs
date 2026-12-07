@@ -83,6 +83,17 @@ exports.getModule = class AtProtoWebHandler extends WebHandlerModule {
                 path: /^\/assets\/[0-9a-f]{64}$/,
                 handler: (req, resp) => this._assetHandler(req, resp),
             });
+            //  the same, by its name in the hub's leaf protocol
+            //  (core/atproto/hub_protocols.js): as /assets/<sha256>
+            this.webServer.addRoute({
+                method: 'GET',
+                path: /^\/xrpc\/nexus\.cyberspace\.leaf\.getFile\?sha256=[0-9a-f]{64}$/,
+                handler: (req, resp) => {
+                    req.url = `/assets/${req.url.slice(-64)}`;
+                    resp.setHeader('Cyberspace-Protocol', 'leaf=1.0');
+                    return this._assetHandler(req, resp);
+                },
+            });
         }
 
         if (WebSignIn.isEnabled()) {

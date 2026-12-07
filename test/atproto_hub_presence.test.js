@@ -91,7 +91,8 @@ describe('Presence reports to the hub', () => {
         it('give the report address, and the name in lower case', () => {
             assert.deepEqual(settings(), {
                 origin: 'https://hub.example.net',
-                reportUrl: 'https://hub.example.net/api/bbs/presence',
+                reportUrl:
+                    'https://hub.example.net/xrpc/nexus.cyberspace.board.reportPresence',
                 name: 'coolbbs',
                 token: 'hub_secret',
                 includeLocalUsers: false,
@@ -103,7 +104,10 @@ describe('Presence reports to the hub', () => {
             assert.equal(settings(), null);
             assert.match(HubPresence.hubSettings().reason, /https/);
             testConfig.atProto.hub.url = 'http://127.0.0.1:7210';
-            assert.equal(settings().reportUrl, 'http://127.0.0.1:7210/api/bbs/presence');
+            assert.equal(
+                settings().reportUrl,
+                'http://127.0.0.1:7210/xrpc/nexus.cyberspace.board.reportPresence'
+            );
         });
 
         it('say what is missing', () => {
@@ -221,14 +225,59 @@ describe('Presence reports to the hub', () => {
                 bbs: 'coolbbs',
                 members: [],
             });
-            assert.equal(sent[0].url, 'https://hub.example.net/api/bbs/presence');
+            assert.equal(
+                sent[0].url,
+                'https://hub.example.net/xrpc/nexus.cyberspace.board.reportPresence'
+            );
             assert.equal(sent[0].init.method, 'POST');
             assert.equal(sent[0].init.headers.Authorization, 'Bearer hub_secret');
+            //  the board protocol's version it speaks
+            assert.equal(sent[0].init.headers['Cyberspace-Protocol'], 'board=1.0');
             assert.equal(sent[0].init.redirect, 'error');
             assert.deepEqual(JSON.parse(sent[0].init.body), {
                 bbs: 'coolbbs',
                 members: [],
             });
+        });
+
+        it("passes on the hub's words for refusing, by an XRPC name's error too", async () => {
+            HubPresence._setFetch(
+                reply(400, {
+                    error: 'UnsupportedProtocol',
+                    message: 'This hub speaks board 2.x',
+                })
+            );
+            const err = await new Promise(resolve =>
+                HubPresence.sendReport(settings(), { bbs: 'coolbbs', members: [] }, e =>
+                    resolve(e)
+                )
+            );
+            assert.match(err.message, /This hub speaks board 2.x/);
+        });
+
+        it('logs each member the hub refused, once while why stays the same', () => {
+            const Log = require('../core/logger.js').log;
+            const warned = [];
+            const before = Log.warn;
+            Log.warn = (obj, msg) => warned.push([obj, msg]);
+            try {
+                const refused = why => ({
+                    ok: true,
+                    members: 0,
+                    active: [],
+                    refused: [{ member: 'bob', why }],
+                });
+                HubPresence.recordAnswer(refused('a name is 1 to 64 characters'));
+                HubPresence.recordAnswer(refused('a name is 1 to 64 characters'));
+                assert.equal(warned.length, 1);
+                HubPresence.recordAnswer(refused('appears twice'));
+                assert.equal(warned.length, 2);
+                HubPresence.recordAnswer({ ok: true, members: 1, active: [] });
+                HubPresence.recordAnswer(refused('appears twice'));
+                assert.equal(warned.length, 3, 'refused again after being taken');
+            } finally {
+                Log.warn = before;
+            }
         });
 
         it("passes on the hub's reason for refusing", async () => {

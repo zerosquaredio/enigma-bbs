@@ -108,7 +108,10 @@ describe('Sign-on from the hub', () => {
             viaHub: true,
         });
         assert.equal(asked.length, 1);
-        assert.equal(asked[0].url, 'https://hub.example.net/api/bbs/signon');
+        assert.equal(
+            asked[0].url,
+            'https://hub.example.net/xrpc/nexus.cyberspace.board.signOn'
+        );
         assert.equal(asked[0].options.method, 'POST');
         assert.equal(asked[0].options.redirect, 'error');
         assert.equal(asked[0].options.headers.Authorization, 'Bearer hub_secret');

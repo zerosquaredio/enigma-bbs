@@ -1,0 +1,41 @@
+/* jslint node: true */
+'use strict';
+
+//
+//  The versions of the hub's protocols this board speaks, and the names of
+//  its calls (the hub's build_versioned_interfaces.md): said on every call
+//  in a Cyberspace-Protocol header, so the hub can tell, and refuse with a
+//  reason a version it doesn't speak. A hub publishes what it speaks at
+//  /.well-known/cyberspace.
+//
+exports.Header = 'Cyberspace-Protocol';
+exports.Board = 'board=1.0';
+exports.Space = 'space=1.0';
+exports.Leaf = 'leaf=1.0';
+
+//  The board's calls by their XRPC names
+exports.Xrpc = {
+    reportPresence: '/xrpc/nexus.cyberspace.board.reportPresence',
+    signOn: '/xrpc/nexus.cyberspace.board.signOn',
+    getChatTicket: '/xrpc/nexus.cyberspace.board.getChatTicket',
+    listChatPeople: '/xrpc/nexus.cyberspace.board.listChatPeople',
+    listMutes: '/xrpc/nexus.cyberspace.board.listMutes',
+    mute: '/xrpc/nexus.cyberspace.board.mute',
+    report: '/xrpc/nexus.cyberspace.board.report',
+    //  served by the board: a file it offers, by its hash
+    getFile: '/xrpc/nexus.cyberspace.leaf.getFile',
+};
+
+//  The hub's words about why it refused, from its answer: calls by XRPC
+//  name answer {error: a name, message: the words}, older paths {error}
+exports.reasonOf = function reasonOf(body, fallback) {
+    if (body && 'object' === typeof body) {
+        if ('string' === typeof body.message && body.message) {
+            return body.message;
+        }
+        if ('string' === typeof body.error && body.error) {
+            return body.error;
+        }
+    }
+    return fallback;
+};

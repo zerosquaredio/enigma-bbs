@@ -44,10 +44,11 @@ const WebSignIn = require('./web_sign_in.js');
 
 //  deps
 const _ = require('lodash');
+const Protocols = require('./hub_protocols');
 
 exports.TicketCookieName = 'hub_signon';
 exports.SessionCookieName = 'hub_signon_session';
-exports.RedeemPath = '/api/bbs/signon';
+exports.RedeemPath = require('./hub_protocols').Xrpc.signOn;
 
 exports.isEnabled = isEnabled;
 exports.ticketOf = ticketOf;
@@ -166,6 +167,7 @@ function ask(what, cb) {
         headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${settings.token}`,
+            [Protocols.Header]: Protocols.Board,
         },
         body: JSON.stringify({ bbs: settings.name, ...what }),
         redirect: 'error',

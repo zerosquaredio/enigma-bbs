@@ -30,6 +30,7 @@ const Portraits = require('./portraits.js');
 
 //  deps
 const _ = require('lodash');
+const Protocols = require('./hub_protocols');
 
 exports.isEnabled = isEnabled;
 exports.hubSettings = hubSettings;
@@ -45,7 +46,7 @@ exports.recordAnswer = recordAnswer;
 exports.hubActiveAt = hubActiveAt;
 exports.hubIdleSeconds = hubIdleSeconds;
 exports.isBusyOnHub = isBusyOnHub;
-exports.ReportPath = '/api/bbs/presence';
+exports.ReportPath = require('./hub_protocols').Xrpc.reportPresence;
 exports.ReportIntervalMs = 60 * 1000;
 
 //  test hooks
@@ -220,6 +221,7 @@ function sendReport(settings, report, cb) {
         headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${settings.token}`,
+            [Protocols.Header]: Protocols.Board,
         },
         body: JSON.stringify(report),
         redirect: 'error',
@@ -230,7 +232,7 @@ function sendReport(settings, report, cb) {
                 if (!res.ok) {
                     let reason = text;
                     try {
-                        reason = JSON.parse(text).error || text;
+                        reason = Protocols.reasonOf(JSON.parse(text), text);
                     } catch (e) {
                         //  not JSON
                     }
@@ -262,7 +264,29 @@ const AnswerStaleMs = 3 * 60 * 1000;
 let busy = new Map(); //  DID -> ms of their last action on the hub
 let answeredAt = 0;
 
+//  Members the hub refused (a member it couldn't take, or a portrait),
+//  each logged once, and again only if why changes
+const refusedLogged = new Map();
+
+function logRefusals(answer) {
+    const refused = answer && Array.isArray(answer.refused) ? answer.refused : [];
+    const now = new Map();
+    for (const r of refused) {
+        if (r && _.isString(r.member) && _.isString(r.why)) {
+            now.set(r.member, r.why);
+        }
+    }
+    for (const [member, why] of now) {
+        if (refusedLogged.get(member) !== why) {
+            Log.warn({ member, why }, 'The hub refused a member of the presence report');
+        }
+    }
+    refusedLogged.clear();
+    now.forEach((why, member) => refusedLogged.set(member, why));
+}
+
 function recordAnswer(answer, nowMs = Date.now()) {
+    logRefusals(answer);
     const next = new Map();
     const active = answer && Array.isArray(answer.active) ? answer.active : [];
     for (const a of active) {

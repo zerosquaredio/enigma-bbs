@@ -742,6 +742,12 @@ module.exports = () => {
                 //  model (a path to a .glb file) and image (a path to the
                 //  PNG shown in its place)
                 assets: [],
+                //  also upload the art's, models' and programs' files to the
+                //  account's host as blobs. Off: the board serves its own
+                //  files, listed in its manifest, and hubs keep a copy, so
+                //  the host holds only small records. Turning it off takes
+                //  the blobs out of records already published
+                blobs: false,
                 models: {
                     //  the largest model file published, in bytes
                     maxBytes: 8 * 1024 * 1024,

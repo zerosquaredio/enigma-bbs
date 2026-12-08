@@ -115,7 +115,14 @@ describe("AT publishing: the board's programs and live objects", () => {
                 enabled: true,
                 oauth: { clientMode: 'loopback' },
                 admission: { policy: ['open'] },
-                publishing: { enabled: true, nsidPrefix: 'nexus.cyberspace.dev', listing: {}, assets: [], objects: [] },
+                publishing: {
+                    enabled: true,
+                    nsidPrefix: 'nexus.cyberspace.dev',
+                    listing: {},
+                    assets: [],
+                    objects: [],
+                    blobs: true,
+                },
             },
             contentServers: {
                 web: { domain: 'bbs.example.com', https: { enabled: true, port: 443 } },
@@ -800,12 +807,22 @@ describe("AT publishing: the board's programs and live objects", () => {
                 objectToFinal({
                     title: 'A dog',
                     who: { pet: ['board:coolbbs'] },
-                    mob: { home: 'hall', short: 'A dog.', roams: 'any', speed: { walk: 1.4, run: 4 } },
+                    mob: {
+                        home: 'hall',
+                        short: 'A dog.',
+                        roams: 'any',
+                        speed: { walk: 1.4, run: 4 },
+                    },
                 }),
                 {
                     title: 'A dog',
                     who: [{ action: 'pet', sets: ['board:coolbbs'] }],
-                    mob: { home: 'hall', short: 'A dog.', roams: ['*'], speed: { walk: 140, run: 400 } },
+                    mob: {
+                        home: 'hall',
+                        short: 'A dog.',
+                        roams: ['*'],
+                        speed: { walk: 140, run: 400 },
+                    },
                 }
             );
             testConfig.atProto.publishing.nsidPrefix = 'nexus.cyberspace';

@@ -1771,6 +1771,10 @@
                             "type": "array",
                             "default": []
                         },
+                        "blobs": {
+                            "type": "boolean",
+                            "default": false
+                        },
                         "models": {
                             "type": "object",
                             "properties": {

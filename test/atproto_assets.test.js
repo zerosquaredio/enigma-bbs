@@ -115,7 +115,14 @@ describe("AT publishing: the board's art", () => {
                 enabled: true,
                 oauth: { clientMode: 'loopback' },
                 admission: { policy: ['open'] },
-                publishing: { enabled: true, nsidPrefix: 'nexus.cyberspace.dev', listing: {}, assets: [] },
+                publishing: {
+                    enabled: true,
+                    nsidPrefix: 'nexus.cyberspace.dev',
+                    listing: {},
+                    assets: [],
+                    //  the tests of uploading; off by default, tested below
+                    blobs: true,
+                },
             },
             contentServers: {
                 web: { domain: 'bbs.example.com', https: { enabled: true, port: 443 } },
@@ -789,6 +796,45 @@ describe("AT publishing: the board's art", () => {
         assert.deepEqual(result.missing, []);
         assert.deepEqual(result.added, [sha(Clock)]);
         assert.deepEqual(uploads, [sha(Clock), sha(Preview)]);
+    });
+
+    it('uploads no blobs by default: each record names its files, the board serving them', async () => {
+        delete testConfig.atProto.publishing.blobs;
+        write(paths.join(root, 'general'), 'SKULL.ANS', Skull);
+        testConfig.atProto.publishing.assets = ['SKULL', model(Clock, Preview)];
+        const result = await call(Assets.publishAssets);
+        assert.deepEqual(result.added.sort(), [sha(Skull), sha(Clock)].sort());
+        assert.deepEqual(uploads, [], 'nothing uploaded');
+        for (const [, r] of items()) {
+            assert.ok(r.value.versions.every(v => v.file.sha256 && !('blob' in v)));
+        }
+        assert.deepEqual(
+            result.files.map(f => f.sha256).sort(),
+            [sha(Skull), sha(Clock), sha(Preview)].sort(),
+            'listed for the manifest, to be served'
+        );
+    });
+
+    it('writes a record again without its blobs when they are turned off, and with them when on', async () => {
+        write(paths.join(root, 'general'), 'SKULL.ANS', Skull);
+        testConfig.atProto.publishing.assets = ['SKULL', model(Clock, Preview)];
+        await call(Assets.publishAssets);
+        assert.deepEqual(uploads.length, 3);
+
+        testConfig.atProto.publishing.blobs = false;
+        uploads = [];
+        let result = await call(Assets.publishAssets);
+        assert.deepEqual(result.added.sort(), [sha(Skull), sha(Clock)].sort());
+        assert.deepEqual(uploads, []);
+        assert.ok(items().every(([, r]) => r.value.versions.every(v => !v.blob)));
+        result = await call(Assets.publishAssets);
+        assert.deepEqual(result.added, [], 'as asked now: left alone');
+
+        testConfig.atProto.publishing.blobs = true;
+        result = await call(Assets.publishAssets);
+        assert.deepEqual(result.added.sort(), [sha(Skull), sha(Clock)].sort());
+        assert.deepEqual(uploads.sort(), [sha(Skull), sha(Clock), sha(Preview)].sort());
+        assert.ok(items().every(([, r]) => r.value.versions.every(v => v.blob)));
     });
 
     it('needs a connected account', async () => {

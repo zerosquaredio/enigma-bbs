@@ -17,13 +17,16 @@ const paths = require('path');
 
 //
 //  The board's art, published from its own AT account as asset records
-//  (assets spec §3, §4.3): each piece in atProto.publishing.assets, with its
-//  ANSI file uploaded as a blob, and a catalogue of them. A hub fetches the
-//  files from the account's host, so the art stays available while the
-//  board is offline, then cleans, draws and credits each piece itself.
+//  (assets spec §3, §4.3): each piece in atProto.publishing.assets, its
+//  ANSI file named by hash, and a catalogue of them. The board serves the
+//  files itself, listed in its manifest (manifest.js); a hub fetches them
+//  from it and keeps a copy, so the art stays available while the board
+//  is offline, then cleans, draws and credits each piece itself. With
+//  atProto.publishing.blobs on, the files are uploaded to the account's
+//  host as blobs too.
 //
 //  Each record is keyed by its file's SHA-256, so unchanged art is never
-//  uploaded again; pieces taken off the list are deleted, the last of them
+//  written again; pieces taken off the list are deleted, the last of them
 //  too. Everything here is public, and the art must be the board's to
 //  share: each piece says its licence.
 //
@@ -566,21 +569,41 @@ const fileOf = file => ({
     mediaType: file.mediaType,
 });
 
-//  The record for a piece and its uploaded file
+//  A version, with its blob when there is one: a board serves its own files
+//  (manifest.js), so a blob is uploaded only when atProto.publishing.blobs
+//  asks for it
+const withBlob = (version, blob) => (blob ? { ...version, blob } : version);
+
+//  Whether the board uploads its files as blobs as well as serving them
+const blobsOn = (config = Config()) =>
+    true === _.get(config, 'atProto.publishing.blobs', false);
+
+//  Whether a published record's files are blobs, as blobsOn() asks: every
+//  version with one when on, none when off. A record that isn't is written
+//  again, so turning blobs off frees the account's host of them
+const blobsAsAsked = (record, config) => {
+    const versions = _.get(record, 'value.versions', []);
+    return blobsOn(config)
+        ? versions.every(v => v && v.blob)
+        : versions.every(v => !v || !v.blob);
+};
+
+//  The record for a piece and its file (|blob|, when uploaded)
 function buildItem(piece, file, blob, config = Config(), now = new Date()) {
     return itemRecord(
         piece,
         file,
         'ANSI art',
-        [{ form: 'ansi', file: fileOf(file), blob, made: 'hand' }],
+        [withBlob({ form: 'ansi', file: fileOf(file), made: 'hand' }, blob)],
         config,
         now
     );
 }
 
 //
-//  The record for a model, its preview picture and their uploaded files
-//  (|blobs|: { model, image }): the model first, then the picture
+//  The record for a model, its preview picture and their files' blobs
+//  (|blobs|: { model, image }, each when uploaded): the model first, then
+//  the picture
 //
 function buildModelItem(piece, model, image, blobs, config = Config(), now = new Date()) {
     const record = itemRecord(
@@ -588,8 +611,8 @@ function buildModelItem(piece, model, image, blobs, config = Config(), now = new
         model,
         'a 3D model',
         [
-            { form: 'model', class: 'light', file: fileOf(model), blob: blobs.model },
-            { form: 'image', file: fileOf(image), blob: blobs.image },
+            withBlob({ form: 'model', class: 'light', file: fileOf(model) }, blobs.model),
+            withBlob({ form: 'image', file: fileOf(image) }, blobs.image),
         ],
         config,
         now
@@ -597,13 +620,13 @@ function buildModelItem(piece, model, image, blobs, config = Config(), now = new
     return { ...record, kind: 'object' };
 }
 
-//  The record for a board type, its file and its uploaded file
+//  The record for a board type and its file (|blob|, when uploaded)
 function buildTypeItem(piece, file, blob, config = Config(), now = new Date()) {
     const record = itemRecord(
         piece,
         file,
         'a value type for live objects',
-        [{ form: 'type', file: fileOf(file), blob }],
+        [withBlob({ form: 'type', file: fileOf(file) }, blob)],
         config,
         now
     );
@@ -625,8 +648,8 @@ function buildTypeItem(piece, file, blob, config = Config(), now = new Date()) {
 }
 
 //
-//  The record for a program, its source's files and their uploaded files
-//  (|blobs|: { program, sources }, the latter in the files' order): the
+//  The record for a program, its source's files and their blobs (|blobs|:
+//  { program, sources }, the latter in the files' order, each when uploaded): the
 //  module first, then each source file under its name, the manifest beside
 //  them
 //
@@ -643,13 +666,17 @@ function buildProgramItem(
         program,
         'a program for live objects',
         [
-            { form: 'program', file: fileOf(program), blob: blobs.program },
-            ...sources.map((source, i) => ({
-                form: 'source',
-                name: paths.basename(source.path),
-                file: fileOf(source),
-                blob: blobs.sources[i],
-            })),
+            withBlob({ form: 'program', file: fileOf(program) }, blobs.program),
+            ...sources.map((source, i) =>
+                withBlob(
+                    {
+                        form: 'source',
+                        name: paths.basename(source.path),
+                        file: fileOf(source),
+                    },
+                    blobs.sources[i]
+                )
+            ),
         ],
         config,
         now
@@ -960,30 +987,35 @@ const versionOf = (record, form) =>
     _.find(_.get(record, 'value.versions'), v => v && form === v.form);
 
 //
-//  Upload a piece's files and call back with its record. A model whose
-//  picture alone changed (|published|, its record now) keeps the model
-//  file the host already has. What the host says when it refuses a model
-//  or its picture is passed on, with the file's name.
+//  Upload a piece's files, when the board uploads blobs (blobsOn()), and
+//  call back with its record. A model whose picture alone changed
+//  (|published|, its record now) keeps the model file the host already
+//  has. What the host says when it refuses a model or its picture is
+//  passed on, with the file's name. With blobs off nothing is uploaded:
+//  the record names its files by hash, and the board serves them.
 //
 function uploadPiece(account, f, published, config, cb) {
+    const on = blobsOn(config);
     const upload = (file, next) =>
-        AtProtoOAuth.boardUploadBlob(
-            account.did,
-            file.body,
-            file.mediaType,
-            (err, blob) => {
-                if (err && (f.image || f.sources)) {
-                    const about = Errors.General(
-                        `${paths.basename(file.path)}: ${err.reason || err.message}`,
-                        err.reasonCode
-                    );
-                    about.status = err.status;
-                    about.error = err.error;
-                    return next(about);
-                }
-                return next(err, blob);
-            }
-        );
+        !on
+            ? setImmediate(() => next(null, undefined))
+            : AtProtoOAuth.boardUploadBlob(
+                  account.did,
+                  file.body,
+                  file.mediaType,
+                  (err, blob) => {
+                      if (err && (f.image || f.sources)) {
+                          const about = Errors.General(
+                              `${paths.basename(file.path)}: ${err.reason || err.message}`,
+                              err.reasonCode
+                          );
+                          about.status = err.status;
+                          about.error = err.error;
+                          return next(about);
+                      }
+                      return next(err, blob);
+                  }
+              );
     if (f.piece.type) {
         return upload(f.file, (err, blob) =>
             err ? cb(err) : cb(null, buildTypeItem(f.piece, f.file, blob, config))
@@ -1035,7 +1067,7 @@ function uploadPiece(account, f, published, config, cb) {
                   )
         );
     };
-    const had = _.get(versionOf(published, 'model'), 'blob');
+    const had = on && _.get(versionOf(published, 'model'), 'blob');
     return had ? withModel(null, had) : upload(f.file, withModel);
 }
 
@@ -1194,9 +1226,11 @@ function publishAssets(cb) {
                             versionOf(r, 'type'))
                 );
                 //  a model published with another picture is written again
-                //  and a program with another source or manifest
+                //  and a program with another source or manifest, and any
+                //  record whose blobs aren't as atProto.publishing.blobs asks
                 const unchanged = f =>
                     have.has(f.file.sha256) &&
+                    blobsAsAsked(have.get(f.file.sha256), config) &&
                     (!f.image ||
                         f.image.sha256 ===
                             _.get(

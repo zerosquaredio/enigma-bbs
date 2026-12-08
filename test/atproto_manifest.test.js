@@ -275,6 +275,45 @@ describe("AT publishing: the board's manifest", () => {
         );
     });
 
+    it("lists a room's own sound after the art, for its room, and serves it", async () => {
+        write(paths.join(root, 'general'), 'SKULL.ANS', Skull);
+        const head = Buffer.alloc(28);
+        head.write('OggS', 0, 'latin1');
+        head[26] = 1;
+        head[27] = 19;
+        const drips = Buffer.concat([
+            head,
+            Buffer.from('OpusHead', 'latin1'),
+            Buffer.alloc(19),
+        ]);
+        fs.writeFileSync(paths.join(root, 'drips.ogg'), drips);
+        testConfig.atProto.publishing.assets = ['SKULL'];
+        testConfig.atProto.publishing.places = [
+            {
+                name: 'cellar',
+                title: 'The Cellar',
+                door: { name: 'the cellar' },
+                sound: paths.join(root, 'drips.ogg'),
+            },
+        ];
+        grant(Const.boardScope('nexus.cyberspace.dev'));
+        await call(Publishing.publishContent);
+        assert.deepEqual(
+            repo[ManifestType].self.files.map(f => [f.kind, f.sha256, f.for]),
+            [
+                ['ansi', sha(Skull), `at://did:plc:board/${Item}/${sha(Skull)}`],
+                [
+                    'sound',
+                    sha(drips),
+                    'at://did:plc:board/nexus.cyberspace.dev.world.place/cellar',
+                ],
+            ]
+        );
+        const served = await new Promise(resolve => Manifest.lookup(sha(drips), resolve));
+        assert.deepEqual(served.body, drips);
+        assert.equal(served.mediaType, 'audio/ogg');
+    });
+
     it("lists the splash only as the sysop agreed to it, and leaves serving it to the splash's check", async () => {
         testConfig.atProto.publishing.splash = { art: 'LOGO' };
         write(paths.join(root, 'general'), 'LOGO.ANS', Logo);

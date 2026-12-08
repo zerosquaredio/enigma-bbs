@@ -23,6 +23,11 @@ const _ = require('lodash');
 //
 //  Rooms taken off the list are deleted.
 //
+//  A room may have its own model and sound (the hub's
+//  build_board_manifest.md decision 11): files the board serves, named in
+//  the room's record by hash and listed in its manifest (manifest.js), so
+//  the hub fetches them from the board.
+//
 
 exports.places = places;
 exports.buildPlace = buildPlace;
@@ -30,6 +35,9 @@ exports.publishPlaces = publishPlaces;
 exports.MaxPlaces = 50;
 exports.MaxExits = 10;
 exports.MaxSpotsBytes = 2048;
+//  the largest room sound published: what hubs take by default
+exports.SoundMaxBytes = 4 * 1024 * 1024;
+exports.isOggAudio = isOggAudio;
 exports.portalMenu = portalMenu;
 
 //  as the hub's own place ids
@@ -43,6 +51,21 @@ const MaxWayName = 24;
 const WayOut = 'out';
 //  a portal's menu: the name of an entry in menu.hjson
 const MenuNameRe = /^[A-Za-z0-9_.-]{1,64}$/;
+
+const GlbMediaType = 'model/gltf-binary';
+const OggMediaType = 'audio/ogg';
+
+//  An Ogg stream holding Vorbis or Opus, by its first page, as hubs check
+function isOggAudio(body) {
+    if (body.length < 47 || 'OggS' !== body.toString('latin1', 0, 4)) {
+        return false;
+    }
+    const at = 27 + body[26];
+    return (
+        'OpusHead' === body.toString('latin1', at, at + 8) ||
+        '\x01vorbis' === body.toString('latin1', at, at + 7)
+    );
+}
 
 function nsidPrefix(config) {
     return _.get(config, 'atProto.publishing.nsidPrefix', DefaultNsidPrefix);
@@ -126,7 +149,10 @@ function places(config) {
         if (!title) {
             return refuse(label, 'it has no "title"');
         }
-        if (undefined !== e.size && !(isPair(e.size) && e.size.every(n => n >= MinSide))) {
+        if (
+            undefined !== e.size &&
+            !(isPair(e.size) && e.size.every(n => n >= MinSide))
+        ) {
             return refuse(
                 label,
                 `its "size" is [ across, deep ] in metres, each ${MinSide} to ${MaxSide}: [ 20, 14 ]`
@@ -167,6 +193,16 @@ function places(config) {
                 label,
                 `its exit "${text(away.name, 40)}" leads to "${text(away.to, 40)}", which isn't another of the board's rooms`
             );
+        }
+        for (const key of ['model', 'sound']) {
+            if (undefined !== e[key] && !text(e[key], 4096)) {
+                return refuse(
+                    label,
+                    'model' === key
+                        ? 'its "model" is a path to a binary glTF (.glb) file'
+                        : 'its "sound" is a path to an Ogg Vorbis or Opus (.ogg, .opus) file'
+                );
+            }
         }
         const enter = undefined === e.enter ? undefined : setsOf(e.enter);
         if (null === enter) {
@@ -238,6 +274,9 @@ function places(config) {
             exits: exits.map(x => ({ name: wayName(x.name), to: x.to.trim() })),
             door: way,
             enter,
+            //  paths on the board, read as it publishes (roomFiles())
+            modelPath: text(e.model, 4096),
+            soundPath: text(e.sound, 4096),
             //  a portal's menu stays on the board (portalMenu()), and isn't
             //  published
             portals: portals.length
@@ -300,8 +339,70 @@ function portalMenu(name, config = Config()) {
     return null;
 }
 
-//  A room's record
-function buildPlace(p, config = Config(), now = new Date()) {
+//  A file as a record names it (nexus.cyberspace.defs#fileRef)
+const fileRef = f =>
+    f ? { sha256: f.sha256, size: f.size, mediaType: f.mediaType } : undefined;
+
+//
+//  A room's own files read and checked: cb({ model, sound, problems }),
+//  each file as assets.js reads them ({ sha256, size, mediaType, body,
+//  path }), and |problems| what was wrong, by file
+//
+function roomFiles(p, config, cb) {
+    const Assets = require('./assets');
+    const out = { problems: [] };
+    const sound = () => {
+        if (!p.soundPath) {
+            return cb(out);
+        }
+        return Assets.readFile(
+            p.soundPath,
+            'sound',
+            OggMediaType,
+            exports.SoundMaxBytes,
+            (problem, file) => {
+                if (problem) {
+                    out.problems.push(
+                        problem.missing
+                            ? `its sound ${problem.missing} isn't there`
+                            : problem.reason
+                    );
+                } else if (!isOggAudio(file.body)) {
+                    out.problems.push('its sound is not Ogg Vorbis or Opus');
+                } else {
+                    out.sound = file;
+                }
+                return cb(out);
+            },
+            'the most hubs take for a sound'
+        );
+    };
+    if (!p.modelPath) {
+        return sound();
+    }
+    return Assets.readFile(
+        p.modelPath,
+        'model',
+        GlbMediaType,
+        Assets.modelMaxBytes(config),
+        (problem, file) => {
+            const reason = problem
+                ? problem.missing
+                    ? `its model ${problem.missing} isn't there`
+                    : problem.reason
+                : Assets.glbProblem(file.body);
+            if (reason) {
+                out.problems.push(reason);
+            } else {
+                out.model = file;
+            }
+            return sound();
+        }
+    );
+}
+
+//  A room's record, with its own files (roomFiles()) when it has them
+function buildPlace(p, config = Config(), now = new Date(), files = {}) {
     const prefix = nsidPrefix(config);
     const record = _.omitBy(
         {
@@ -314,6 +415,8 @@ function buildPlace(p, config = Config(), now = new Date()) {
             door: p.door,
             enter: p.enter,
             portals: p.portals,
+            model: fileRef(files.model),
+            sound: fileRef(files.sound),
             createdAt: now.toISOString(),
         },
         _.isUndefined
@@ -338,7 +441,11 @@ function series(list, fn, cb) {
 //
 //  Publish the rooms: write what is new or changed, delete what was taken
 //  off the list. Calls back with (err, { added, changed, kept, removed,
-//  refused }). Needs the account to allow the room record type: one
+//  held, refused, files }), |files| the rooms' own files for the manifest
+//  (manifest.js entries). A room whose own file can't be read or fails its
+//  check is published without it if it's new, and left as it was if it's
+//  published already (|held|), so a file being copied doesn't take a
+//  room's look away. Needs the account to allow the room record type: one
 //  connected before it was asked for is connected again first.
 //
 function publishPlaces(cb) {
@@ -367,7 +474,9 @@ function publishPlaces(cb) {
         changed: [],
         kept: [],
         removed: [],
+        held: [],
         refused: wanted.refused,
+        files: [],
     };
     return Assets.listAll(account.did, collection, (err, existing) => {
         if (err) {
@@ -379,24 +488,56 @@ function publishPlaces(cb) {
             AtProtoOAuth.boardRequest(account.did, 'POST', nsid, params, done);
         return series(
             wanted.places,
-            (p, next) => {
-                const record = buildPlace(p, config);
-                const published = have.get(p.name);
-                if (published && same(published, record)) {
-                    result.kept.push(p.name);
-                    return next(null);
-                }
-                return request(
-                    'com.atproto.repo.putRecord',
-                    { repo: account.did, collection, rkey: p.name, record },
-                    err => {
-                        if (!err) {
-                            (published ? result.changed : result.added).push(p.name);
+            (p, next) =>
+                roomFiles(p, config, files => {
+                    const published = have.get(p.name);
+                    //  the files of the record as it stands, for the manifest:
+                    //  those read now that it names
+                    const listFiles = names => {
+                        for (const kind of ['model', 'sound']) {
+                            const f = files[kind];
+                            if (f && _.get(names, [kind, 'sha256']) === f.sha256) {
+                                result.files.push({
+                                    sha256: f.sha256,
+                                    size: f.size,
+                                    kind,
+                                    mediaType: f.mediaType,
+                                    for: `at://${account.did}/${collection}/${p.name}`,
+                                    path: f.path,
+                                });
+                            }
                         }
-                        return next(err);
+                    };
+                    if (files.problems.length) {
+                        const reason = files.problems.join('; ');
+                        Log.warn(
+                            { entry: p.name, reason },
+                            "atProto.publishing.places: a room's own file cannot be published"
+                        );
+                        result.refused.push({ entry: p.name, reason });
+                        if (published) {
+                            result.held.push(p.name);
+                            listFiles(published.value);
+                            return next(null);
+                        }
                     }
-                );
-            },
+                    const record = buildPlace(p, config, new Date(), files);
+                    listFiles(record);
+                    if (published && same(published, record)) {
+                        result.kept.push(p.name);
+                        return next(null);
+                    }
+                    return request(
+                        'com.atproto.repo.putRecord',
+                        { repo: account.did, collection, rkey: p.name, record },
+                        err => {
+                            if (!err) {
+                                (published ? result.changed : result.added).push(p.name);
+                            }
+                            return next(err);
+                        }
+                    );
+                }),
             err => {
                 if (err) {
                     return cb(err);
@@ -424,6 +565,7 @@ function publishPlaces(cb) {
                                 changed: result.changed.length,
                                 kept: result.kept.length,
                                 removed: result.removed.length,
+                                held: result.held.length,
                                 refused: result.refused.length,
                             },
                             'Board rooms published'

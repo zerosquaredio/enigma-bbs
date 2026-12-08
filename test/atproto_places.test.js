@@ -184,6 +184,101 @@ describe("AT publishing: the board's rooms", () => {
         assert.deepEqual(again.kept, ['reading']);
     });
 
+    //  the least a hub's check takes: a glTF 2 header giving its own length,
+    //  and an Ogg page with an Opus header
+    const glb = () => {
+        const b = Buffer.alloc(12);
+        b.write('glTF', 0, 'latin1');
+        b.writeUInt32LE(2, 4);
+        b.writeUInt32LE(12, 8);
+        return b;
+    };
+    const ogg = (codec = 'OpusHead') => {
+        const head = Buffer.alloc(28);
+        head.write('OggS', 0, 'latin1');
+        head[26] = 1;
+        head[27] = 19;
+        return Buffer.concat([head, Buffer.from(codec, 'latin1'), Buffer.alloc(19)]);
+    };
+    const sha = b => require('crypto').createHash('sha256').update(b).digest('hex');
+    const put = (name, body) => {
+        fs.writeFileSync(paths.join(root, name), body);
+        return paths.join(root, name);
+    };
+
+    it("names a room's own model and sound by hash, and lists them for the manifest", async () => {
+        const model = put('shell.glb', glb());
+        const sound = put('drips.ogg', ogg());
+        testConfig.atProto.publishing.places = [reading({ model, sound }), hall()];
+        const result = await call(Places.publishPlaces);
+        assert.deepEqual(result.refused, []);
+        const r = repo[PlaceType].reading;
+        assert.deepEqual(r.model, {
+            sha256: sha(glb()),
+            size: 12,
+            mediaType: 'model/gltf-binary',
+        });
+        assert.deepEqual(r.sound, {
+            sha256: sha(ogg()),
+            size: ogg().length,
+            mediaType: 'audio/ogg',
+        });
+        assert.equal(repo[PlaceType].hall.model, undefined);
+        assert.deepEqual(
+            result.files.map(f => [f.kind, f.sha256, f.for]),
+            [
+                ['model', sha(glb()), `at://did:plc:board/${PlaceType}/reading`],
+                ['sound', sha(ogg()), `at://did:plc:board/${PlaceType}/reading`],
+            ]
+        );
+        assert.equal(result.files[0].path, model, 'served from where it is');
+        const again = await call(Places.publishPlaces);
+        assert.deepEqual(again.kept, ['reading', 'hall']);
+        assert.equal(again.files.length, 2, 'listed while unchanged too');
+    });
+
+    it('publishes a new room without a file that fails, and leaves a published one as it was', async () => {
+        const sound = put('drips.ogg', ogg());
+        testConfig.atProto.publishing.places = [
+            reading({ sound, model: put('bad.glb', Buffer.from('not a model')) }),
+            hall({ sound: paths.join(root, 'nowhere.ogg') }),
+        ];
+        let result = await call(Places.publishPlaces);
+        assert.deepEqual(result.added, ['reading', 'hall']);
+        assert.deepEqual(
+            result.refused.map(r => r.entry),
+            ['reading', 'hall']
+        );
+        assert.match(result.refused[0].reason, /not a binary glTF/);
+        assert.match(result.refused[1].reason, /nowhere\.ogg isn't there/);
+        assert.equal(repo[PlaceType].reading.model, undefined);
+        assert.ok(repo[PlaceType].reading.sound, 'what passed is published');
+
+        //  published, then its sound turns into something else: held as it was
+        testConfig.atProto.publishing.places = [reading({ sound }), hall()];
+        await call(Places.publishPlaces);
+        fs.writeFileSync(sound, ogg('FLAC....'));
+        result = await call(Places.publishPlaces);
+        assert.deepEqual(result.held, ['reading']);
+        assert.match(result.refused[0].reason, /not Ogg Vorbis or Opus/);
+        assert.equal(
+            repo[PlaceType].reading.sound.sha256,
+            sha(ogg()),
+            'still the one it was'
+        );
+        assert.deepEqual(
+            result.files,
+            [],
+            'the file it names is no longer there to serve'
+        );
+    });
+
+    it('refuses a room whose model or sound is not a path', async () => {
+        testConfig.atProto.publishing.places = [reading({ model: 5 }), hall()];
+        const result = await call(Places.publishPlaces);
+        assert.match(result.refused[0].reason, /"model" is a path/);
+    });
+
     it('refuses rooms it cannot publish as written, and publishes the rest', async () => {
         testConfig.atProto.publishing.places = [
             reading(),
@@ -231,10 +326,7 @@ describe("AT publishing: the board's rooms", () => {
             hall(),
         ];
         const result = await call(Places.publishPlaces);
-        assert.match(
-            JSON.stringify(result.refused),
-            /its \\"door\\" is .*at most 24/
-        );
+        assert.match(JSON.stringify(result.refused), /its \\"door\\" is .*at most 24/);
         testConfig.atProto.publishing.places = [
             reading({ exits: [{ name: 'East', to: 'hall' }] }),
             hall(),
@@ -246,7 +338,10 @@ describe("AT publishing: the board's rooms", () => {
     it('writes the final shape under the final names: centimetres, spots as a list', async () => {
         testConfig.atProto.publishing.nsidPrefix = 'nexus.cyberspace';
         testConfig.atProto.publishing.places = [
-            reading({ size: [20.5, 14], spots: { 'exit:east': [9.5, 0], 'exit:out': [0, 6] } }),
+            reading({
+                size: [20.5, 14],
+                spots: { 'exit:east': [9.5, 0], 'exit:out': [0, 6] },
+            }),
             hall(),
         ];
         await call(Places.publishPlaces);
@@ -266,7 +361,10 @@ describe("AT publishing: the board's rooms", () => {
         const Drafts = require('../core/atproto/drafts.js');
         testConfig.atProto.publishing.places = [reading(), hall()];
         await call(Places.publishPlaces);
-        await assert.rejects(call(Drafts.dropDrafts, {}), /set atProto.publishing.nsidPrefix to nexus.cyberspace first/);
+        await assert.rejects(
+            call(Drafts.dropDrafts, {}),
+            /set atProto.publishing.nsidPrefix to nexus.cyberspace first/
+        );
         assert.equal(Object.keys(repo[PlaceType]).length, 2);
 
         testConfig.atProto.publishing.nsidPrefix = 'nexus.cyberspace';
@@ -275,14 +373,23 @@ describe("AT publishing: the board's rooms", () => {
         assert.equal(counted.find(c => c.collection === PlaceType).found, 2);
         assert.equal(Object.keys(repo[PlaceType]).length, 2, 'a dry run deletes nothing');
         const done = await call(Drafts.dropDrafts, {});
-        assert.deepEqual(done.find(c => c.collection === PlaceType), {
-            collection: PlaceType,
-            found: 2,
-            deleted: 2,
-        });
+        assert.deepEqual(
+            done.find(c => c.collection === PlaceType),
+            {
+                collection: PlaceType,
+                found: 2,
+                deleted: 2,
+            }
+        );
         assert.deepEqual(repo[PlaceType], {});
-        assert.equal(Object.keys(repo['nexus.cyberspace.world.place']).length, 2, 'the final ones stay');
-        assert.ok(Drafts.draftCollections().every(c => c.startsWith('nexus.cyberspace.dev.')));
+        assert.equal(
+            Object.keys(repo['nexus.cyberspace.world.place']).length,
+            2,
+            'the final ones stay'
+        );
+        assert.ok(
+            Drafts.draftCollections().every(c => c.startsWith('nexus.cyberspace.dev.'))
+        );
     });
 
     it('publishes who may go in, and refuses what is not sets of people', async () => {

@@ -1018,15 +1018,17 @@ function publishContent(cb) {
         const place = `repo:${placeTypes(prefix).place}`;
         const manifest = `repo:${manifestTypes(prefix).manifest}`;
         const missing = publishMissing() || [object, place, manifest];
-        //  the manifest last, naming the files of what was published; not
-        //  when the art couldn't be read, so it never lists less than there is
+        //  the manifest last, naming the files of what was published (the
+        //  art's, then the rooms' own); not when the art couldn't be read, so
+        //  it never lists less than there is
+        let roomFiles = [];
         const files = () => {
             if (err || !published || missing.includes(manifest)) {
                 return cb();
             }
             return require('./manifest').publishManifest(
                 account,
-                published.files || [],
+                [...(published.files || []), ...roomFiles],
                 err => {
                     if (err) {
                         Log.warn(
@@ -1042,10 +1044,11 @@ function publishContent(cb) {
             if (missing.includes(place)) {
                 return files();
             }
-            return require('./places').publishPlaces(err => {
+            return require('./places').publishPlaces((err, rooms) => {
                 if (err) {
                     Log.warn({ error: err.message }, 'Could not publish the board rooms');
                 }
+                roomFiles = (rooms && rooms.files) || [];
                 return files();
             });
         };

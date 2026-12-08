@@ -67,6 +67,10 @@ exports.typeProblem = typeProblem;
 exports.publishAssets = publishAssets;
 exports.listAll = listAll;
 exports.DefaultModelMaxBytes = 8 * 1024 * 1024;
+//  a room's model is checked and read as a piece's is (places.js)
+exports.readFile = (...args) => readFile(...args);
+exports.glbProblem = body => glbProblem(body);
+exports.modelMaxBytes = config => modelMaxBytes(config);
 //  a model's preview picture: what hubs take
 exports.PreviewMaxBytes = 2 * 1024 * 1024;
 exports.PreviewMaxPixels = 2048;

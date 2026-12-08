@@ -273,6 +273,36 @@ describe("AT publishing: the board's rooms", () => {
         );
     });
 
+    it("publishes a file's credit with it, and refuses one with no text, a link not https, or no file", async () => {
+        const sound = put('drips.ogg', ogg());
+        const credit = {
+            text: 'Ambient Wave 34 by Erokia',
+            url: 'https://freesound.org/s/422094/',
+            licence: 'CC-BY-4.0',
+            licenceUrl: 'https://creativecommons.org/licenses/by/4.0/',
+        };
+        testConfig.atProto.publishing.places = [
+            reading({ sound, soundCredit: credit }),
+            hall({ name: 'a', soundCredit: credit }),
+            hall({ name: 'b', sound, soundCredit: { licence: 'CC0-1.0' } }),
+            hall({
+                name: 'c',
+                sound,
+                soundCredit: { ...credit, url: 'http://x.example/' },
+            }),
+            hall(),
+        ];
+        const result = await call(Places.publishPlaces);
+        assert.deepEqual(repo[PlaceType].reading.soundCredit, credit);
+        assert.equal(repo[PlaceType].reading.modelCredit, undefined);
+        assert.deepEqual(
+            result.refused.map(r => r.entry),
+            ['a', 'b', 'c']
+        );
+        assert.match(result.refused[0].reason, /"soundCredit" but no "sound"/);
+        assert.match(result.refused[1].reason, /the text needed, the links https/);
+    });
+
     it('refuses a room whose model or sound is not a path', async () => {
         testConfig.atProto.publishing.places = [reading({ model: 5 }), hall()];
         const result = await call(Places.publishPlaces);

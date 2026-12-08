@@ -204,6 +204,28 @@ function places(config) {
                 );
             }
         }
+        //  credit for each, as its licence asks: { text, url, licence,
+        //  licenceUrl }, the links https
+        const credits = {};
+        for (const [key, file] of [
+            ['modelCredit', 'model'],
+            ['soundCredit', 'sound'],
+        ]) {
+            if (undefined === e[key]) {
+                continue;
+            }
+            const c = creditOf(e[key]);
+            if (!c) {
+                return refuse(
+                    label,
+                    `its "${key}" is { "text": "Drips by Ana", "url": "https://...", "licence": "CC-BY-4.0", "licenceUrl": "https://..." }: the text needed, the links https`
+                );
+            }
+            if (undefined === e[file]) {
+                return refuse(label, `it has a "${key}" but no "${file}"`);
+            }
+            credits[file] = c;
+        }
         const enter = undefined === e.enter ? undefined : setsOf(e.enter);
         if (null === enter) {
             return refuse(
@@ -277,6 +299,7 @@ function places(config) {
             //  paths on the board, read as it publishes (roomFiles())
             modelPath: text(e.model, 4096),
             soundPath: text(e.sound, 4096),
+            credits,
             //  a portal's menu stays on the board (portalMenu()), and isn't
             //  published
             portals: portals.length
@@ -337,6 +360,32 @@ function portalMenu(name, config = Config()) {
         }
     }
     return null;
+}
+
+//  A file's credit as the sysop gives it, as the record holds it
+//  (world.place#fileCredit): its text, and its links when https; null if
+//  it isn't one
+function creditOf(value) {
+    if (!_.isPlainObject(value)) {
+        return null;
+    }
+    const t = text(value.text, 200);
+    const link = v => (undefined === v ? undefined : text(v, 512));
+    const url = link(value.url);
+    const licenceUrl = link(value.licenceUrl);
+    if (
+        !t ||
+        [url, licenceUrl].some(
+            u => undefined !== u && !/^https:\/\/[^\s"'<>]+$/.test(u)
+        ) ||
+        (undefined !== value.licence && !text(value.licence, 64))
+    ) {
+        return null;
+    }
+    return _.omitBy(
+        { text: t, url, licence: text(value.licence, 64), licenceUrl },
+        _.isUndefined
+    );
 }
 
 //  A file as a record names it (nexus.cyberspace.defs#fileRef)
@@ -416,7 +465,9 @@ function buildPlace(p, config = Config(), now = new Date(), files = {}) {
             enter: p.enter,
             portals: p.portals,
             model: fileRef(files.model),
+            modelCredit: files.model ? _.get(p, 'credits.model') : undefined,
             sound: fileRef(files.sound),
+            soundCredit: files.sound ? _.get(p, 'credits.sound') : undefined,
             createdAt: now.toISOString(),
         },
         _.isUndefined

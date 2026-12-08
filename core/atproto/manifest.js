@@ -10,9 +10,10 @@
 //  every file listed is served here (lookup()) while it is listed.
 //
 //  Built from what the board publishes: its art, models (and their
-//  pictures), programs (and their sources) and types (assets.js), and its
-//  splash screen and emblem when they are offered. Written only when it
-//  changes.
+//  pictures), programs (and their sources) and types (assets.js), its
+//  rooms' own models and sounds (places.js), its looks by slot
+//  (looks.js), and its splash screen and emblem when they are offered.
+//  Written only when it changes.
 //
 const Config = require('../config').get;
 const AtProtoOAuth = require('./oauth_client');

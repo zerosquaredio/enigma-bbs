@@ -26,6 +26,7 @@ describe("AT publishing: the board's manifest", () => {
         '../core/atproto/assets.js',
         '../core/atproto/objects.js',
         '../core/atproto/places.js',
+        '../core/atproto/looks.js',
         '../core/atproto/manifest.js',
     ];
     const ManifestType = 'nexus.cyberspace.dev.leaf.manifest';
@@ -312,6 +313,41 @@ describe("AT publishing: the board's manifest", () => {
         const served = await new Promise(resolve => Manifest.lookup(sha(drips), resolve));
         assert.deepEqual(served.body, drips);
         assert.equal(served.mediaType, 'audio/ogg');
+    });
+
+    it("lists the board's looks by slot, checked for each slot's kind, and serves them", async () => {
+        write(paths.join(root, 'general'), 'SKULL.ANS', Skull);
+        const door = Buffer.alloc(12);
+        door.write('glTF', 0, 'latin1');
+        door.writeUInt32LE(2, 4);
+        door.writeUInt32LE(12, 8);
+        const png = Buffer.concat([
+            Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+            Buffer.alloc(8),
+        ]);
+        fs.writeFileSync(paths.join(root, 'door.glb'), door);
+        fs.writeFileSync(paths.join(root, 'tiles.png'), png);
+        testConfig.atProto.publishing.assets = ['SKULL'];
+        testConfig.atProto.publishing.looks = {
+            door: paths.join(root, 'door.glb'),
+            floor: paths.join(root, 'tiles.png'),
+            wall: paths.join(root, 'door.glb'),
+            roof: paths.join(root, 'door.glb'),
+            person: paths.join(root, 'nowhere.glb'),
+        };
+        grant(Const.boardScope('nexus.cyberspace.dev'));
+        await call(Publishing.publishContent);
+        assert.deepEqual(
+            repo[ManifestType].self.files.map(f => [f.kind, f.for, f.mediaType]),
+            [
+                ['ansi', `at://did:plc:board/${Item}/${sha(Skull)}`, 'text/x-ansi'],
+                ['model', 'slot:door', 'model/gltf-binary'],
+                ['picture', 'slot:floor', 'image/png'],
+            ],
+            'a wall is a picture, a roof no slot, and a missing file left out'
+        );
+        const served = await new Promise(resolve => Manifest.lookup(sha(door), resolve));
+        assert.deepEqual(served.body, door);
     });
 
     it("lists the splash only as the sysop agreed to it, and leaves serving it to the splash's check", async () => {

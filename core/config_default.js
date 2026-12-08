@@ -748,6 +748,14 @@ module.exports = () => {
                 //  the host holds only small records. Turning it off takes
                 //  the blobs out of records already published
                 blobs: false,
+                //  the board's own looks, by slot, worn by hubs in place of
+                //  their defaults: its door in a hub place, its members'
+                //  look ("person"), its rooms' floor and walls, and so on
+                //  (door, gate, portal, board, person, mob, object or
+                //  object:<type>: a .glb; floor, wall: a PNG or JPEG;
+                //  sound: an Ogg file). Paths, absolute or relative to the
+                //  board's directory; listed in the board's manifest
+                looks: {},
                 models: {
                     //  the largest model file published, in bytes
                     maxBytes: 8 * 1024 * 1024,

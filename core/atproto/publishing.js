@@ -1019,25 +1019,27 @@ function publishContent(cb) {
         const manifest = `repo:${manifestTypes(prefix).manifest}`;
         const missing = publishMissing() || [object, place, manifest];
         //  the manifest last, naming the files of what was published (the
-        //  art's, then the rooms' own); not when the art couldn't be read, so
-        //  it never lists less than there is
+        //  art's, then the rooms' own, then the board's looks by slot); not
+        //  when the art couldn't be read, so it never lists less than there is
         let roomFiles = [];
         const files = () => {
             if (err || !published || missing.includes(manifest)) {
                 return cb();
             }
-            return require('./manifest').publishManifest(
-                account,
-                [...(published.files || []), ...roomFiles],
-                err => {
-                    if (err) {
-                        Log.warn(
-                            { error: err.message },
-                            'Could not publish the board manifest'
-                        );
+            return require('./looks').lookFiles(Config(), looks =>
+                require('./manifest').publishManifest(
+                    account,
+                    [...(published.files || []), ...roomFiles, ...looks.files],
+                    err => {
+                        if (err) {
+                            Log.warn(
+                                { error: err.message },
+                                'Could not publish the board manifest'
+                            );
+                        }
+                        return cb();
                     }
-                    return cb();
-                }
+                )
             );
         };
         const rooms = () => {

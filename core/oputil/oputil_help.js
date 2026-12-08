@@ -31,7 +31,7 @@ Commands:
                             and members' portraits for the hub
 `,
     AtProto: `usage: oputil.js atproto <invite|invite-code> <action> [<arguments>]
-       oputil.js atproto <board|publish|status|post|splash|assets|objects|drop-drafts> [<arguments>]
+       oputil.js atproto <board|publish|status|post|splash|assets|objects|rooms|drop-drafts> [<arguments>]
        oputil.js atproto portrait USER FILE|none [--on-leaf]
 
 Invites and invite codes admit new users who log in with Bluesky, when
@@ -56,6 +56,12 @@ Board account:
                                atProto.publishing.assets now (public!)
   objects                      Publish the live objects listed in
                                atProto.publishing.objects now (public!)
+  rooms                        Show the rooms listed in
+                               atProto.publishing.places: each one's own
+                               model and sound checked, their credits, and
+                               whether what's published says the same.
+                               Publishes nothing (the running board does,
+                               soon after its config changes)
   drop-drafts                  At the switch to the final record names:
                                delete the account's records under the
                                draft names (nexus.cyberspace.dev). Only

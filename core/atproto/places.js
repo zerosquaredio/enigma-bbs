@@ -31,6 +31,9 @@ const _ = require('lodash');
 
 exports.places = places;
 exports.buildPlace = buildPlace;
+exports.roomFiles = roomFiles;
+exports.samePlace = (published, record) => same(published, record);
+exports.placeCollection = config => placeTypes(nsidPrefix(config)).place;
 exports.publishPlaces = publishPlaces;
 exports.MaxPlaces = 50;
 exports.MaxExits = 10;

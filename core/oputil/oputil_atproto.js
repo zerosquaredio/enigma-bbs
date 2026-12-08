@@ -388,6 +388,105 @@ function publishLiveObjects() {
     });
 }
 
+//  "412 KB": a file's size, as the hub's pages give it
+function sizeText(bytes) {
+    if (bytes < 1024) {
+        return `${bytes} bytes`;
+    }
+    if (bytes < 1024 * 1024) {
+        return `${Math.round(bytes / 1024)} KB`;
+    }
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+//
+//  The rooms listed in atProto.publishing.places: each with its own model
+//  and sound, checked as the board checks them before publishing, their
+//  credits, and whether the record published says the same. Publishes
+//  nothing: the running board publishes rooms when it starts and soon
+//  after its config changes.
+//
+function rooms() {
+    withBoardAccount(Publishing => {
+        const Places = require('../atproto/places');
+        const Assets = require('../atproto/assets');
+        const config = require('../config').get();
+        const account = Publishing.getBoardAccount();
+        const collection = Places.placeCollection(config);
+        const wanted = Places.places(config);
+        if (!wanted.places.length && !wanted.refused.length) {
+            console.info('No rooms are listed: see atProto.publishing.places.');
+        }
+        Assets.listAll(account.did, collection, (err, existing) => {
+            const have = err ? null : new Map(existing.map(r => [r.rkey, r]));
+            if (err) {
+                console.info(`(The published rooms couldn't be read: ${err.message})`);
+            }
+            const credit = c =>
+                c ? `\n      credit: ${c.text}${c.licence ? ` (${c.licence})` : ''}` : '';
+            const fileLine = (what, path, file, c) =>
+                path
+                    ? `\n  ${what}  ${path}${
+                          file
+                              ? `  ${file.sha256.slice(0, 12)}  ${sizeText(file.size)}`
+                              : ''
+                      }${file ? credit(c) : ''}`
+                    : '';
+            const next = i => {
+                if (i >= wanted.places.length) {
+                    wanted.refused.forEach(r =>
+                        console.info(`Not published: ${r.entry}: ${r.reason}`)
+                    );
+                    const listed = new Set(wanted.places.map(p => p.name));
+                    const gone = have ? [...have.keys()].filter(k => !listed.has(k)) : [];
+                    if (gone.length) {
+                        console.info(
+                            `Published but no longer listed (taken down when the board next publishes): ${gone.join(', ')}`
+                        );
+                    }
+                    return;
+                }
+                const p = wanted.places[i];
+                return Places.roomFiles(p, config, files => {
+                    const published = have && have.get(p.name);
+                    let state = 'unknown';
+                    if (have) {
+                        if (!published) {
+                            state = 'not yet';
+                        } else if (files.problems.length) {
+                            state = 'kept as it was, until its files can be published';
+                        } else {
+                            state = Places.samePlace(
+                                published,
+                                Places.buildPlace(p, config, new Date(), files)
+                            )
+                                ? 'yes, as listed'
+                                : 'not as listed yet (the running board publishes it soon after a config change)';
+                        }
+                    }
+                    console.info(
+                        `${p.name}  ${p.title}${fileLine(
+                            'model',
+                            p.modelPath,
+                            files.model,
+                            _.get(p, 'credits.model')
+                        )}${fileLine(
+                            'sound',
+                            p.soundPath,
+                            files.sound,
+                            _.get(p, 'credits.sound')
+                        )}${files.problems
+                            .map(problem => `\n  problem: ${problem}`)
+                            .join('')}\n  published: ${state}`
+                    );
+                    return next(i + 1);
+                });
+            };
+            return next(0);
+        });
+    });
+}
+
 //  The switch to the final record names: delete the records under the
 //  draft names (core/atproto/drafts.js)
 function dropDrafts() {
@@ -545,6 +644,7 @@ function handleAtProtoCommand() {
         splash: () => splash(String(action || '')),
         assets: publishArt,
         objects: publishLiveObjects,
+        rooms,
         'drop-drafts': dropDrafts,
         portrait: () => (action && undefined !== arg ? portrait(action, arg) : usage()),
         //  the rest of the words, so quotes are optional

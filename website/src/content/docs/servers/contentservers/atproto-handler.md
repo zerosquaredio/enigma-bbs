@@ -403,6 +403,7 @@ Objects need the board account to allow them. An account connected before they w
 ./oputil.js atproto splash off                  # stop the hub showing the splash screen (on: again)
 ./oputil.js atproto assets                      # publish the listed art now
 ./oputil.js atproto objects                     # publish the listed live objects now
+./oputil.js atproto rooms                       # the listed rooms: their own files checked, and whether published
 ```
 
 Posts are plain text, up to 300 characters, with web links made clickable, and at most one per `minPostIntervalSeconds`. They are public and effectively permanent: Bluesky honors deletes, but copies may persist.

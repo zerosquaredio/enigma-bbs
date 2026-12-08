@@ -389,6 +389,8 @@ objects: [
 
 `program` is the path of the module (published above), or `{ sha256: "...", did: "did:plc:..." }` for a program another account publishes. `input` is given to the program: for the weather, a place by `name`, or by `latitude` and `longitude` with a `label`. `interval` is how often it updates, in seconds, from 60 to 86400 (a day; outside that, the nearer end; 600 unless given); a hub may make it longer. An object taken off the list is deleted. **Everything here is public, the input too:** a place name or coordinates can say where someone lives, so name a town rather than an address.
 
+`run` (optional) says where its program may run, in the order to try: `"own"`, the board's own compute (a node), and `"hub"`, the hub showing it, as `[ "own", "hub" ]`, `[ "own" ]` or `[ "hub" ]`. Without it, the hub runs it, as before. A hub runs an object only if its admin lets the board's objects run and has checked the program; otherwise, and while nothing it may run on will, the hub shows it **static**: its look frozen, with a note saying why. Boards can't offer their own compute yet, so an object asking only for `own` is shown waiting for it.
+
 Objects need the board account to allow them. An account connected before they were asked for doesn't: art goes on being published, and the board account menu and `./oputil.js atproto board` say what is missing; connect the account again, and its objects are published once it is connected.
 
 **From the command line**, using the stored session, whether or not the board is running:

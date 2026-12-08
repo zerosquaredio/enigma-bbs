@@ -43,6 +43,8 @@ exports.MaxInterval = 24 * 60 * 60;
 const RkeyRe = /^[A-Za-z0-9._~-]{1,64}$/;
 const DidRe = /^did:[a-z]+:[a-zA-Z0-9._:%-]{1,200}$/;
 const Sha256Re = /^[0-9a-f]{64}$/;
+//  where an object's program may run (its record's "run")
+const RunPlaces = ['own', 'hub'];
 
 //  Sets of people (the hub's build_groups.md): up to 10 strings, as the hub
 //  reads them (a DID, board:NAME, group:NAME, list:at://..., with ?days
@@ -181,6 +183,24 @@ function objects(config, cb) {
             }
             who = Object.fromEntries(checked);
         }
+        //  where its program may run, in order (the hub's
+        //  build_board_manifest.md decision 10): "own", the board's own
+        //  compute (a node), and "hub"; none given is the hub
+        const run = e.run;
+        if (
+            undefined !== run &&
+            (!Array.isArray(run) ||
+                !run.length ||
+                run.length > 2 ||
+                !run.every(p => RunPlaces.includes(p)) ||
+                new Set(run).size !== run.length)
+        ) {
+            refuse(
+                label,
+                'its "run" is where its program may run, in order: [ "own", "hub" ], [ "own" ] or [ "hub" ]'
+            );
+            return next(i + 1);
+        }
         const keep = program => {
             seen.add(name);
             out.push({
@@ -192,6 +212,7 @@ function objects(config, cb) {
                 look,
                 ...(undefined === mob ? {} : { mob }),
                 ...(undefined === who ? {} : { who }),
+                ...(undefined === run ? {} : { run }),
             });
             return next(i + 1);
         };
@@ -245,6 +266,7 @@ function buildObject(o, did, config = Config(), now = new Date()) {
         look: { kind: o.look || 'badge' },
         ...(o.mob ? { mob: o.mob } : {}),
         ...(o.who ? { who: o.who } : {}),
+        ...(o.run ? { run: o.run } : {}),
         createdAt: now.toISOString(),
     };
     return isFinal(prefix) ? objectToFinal(record) : record;

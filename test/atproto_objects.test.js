@@ -801,6 +801,22 @@ describe("AT publishing: the board's programs and live objects", () => {
             assert.match(result.refused[0].reason, /its "who" is/);
         });
 
+        it('publishes where its program may run, in order, and refuses places hubs do not know', async () => {
+            testConfig.atProto.publishing.objects = [
+                berlin({ run: ['own', 'hub'] }),
+                berlin({ name: 'plain' }),
+                berlin({ name: 'moon', run: ['moon'] }),
+                berlin({ name: 'twice', run: ['hub', 'hub'] }),
+                berlin({ name: 'word', run: 'hub' }),
+            ];
+            const result = await call(Objects.publishObjects);
+            assert.deepEqual(result.added.sort(), ['berlin', 'plain']);
+            assert.deepEqual(repo[ObjectType].berlin.value.run, ['own', 'hub']);
+            assert.equal(repo[ObjectType].plain.value.run, undefined, 'none: the hub');
+            assert.equal(result.refused.length, 3);
+            assert.match(result.refused[0].reason, /its "run" is/);
+        });
+
         it("writes who as a list and a mob's speed in cm/s under the final names", () => {
             const { objectToFinal } = require('../core/atproto/shapes.js');
             assert.deepEqual(

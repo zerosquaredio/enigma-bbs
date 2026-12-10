@@ -28,8 +28,12 @@ ARG UNARC_VERSION=0.8.0
 #  .tar.gz. The sum is pinned here rather than read from the release's own
 #  SHA256SUMS, which would come from the same place as the file it vouches
 #  for. Bump both together: the .tar.gz line of that release's SHA256SUMS.
-ARG ENIG_TERM_VERSION=0.3.0
-ARG ENIG_TERM_SHA256=7814b08c046aa0d01685a1621eb95218bf7c7488534c396e5757a8527bf6dab3
+#  0.3.1-zsq.1 is our fork's build of upstream 0.3.1 with one fix (typing
+#  in Chrome after the link dialog closes, NuSkooler/enig-term#6): back to
+#  an upstream release once one carries it.
+ARG ENIG_TERM_REPO=zerosquaredio/enig-term
+ARG ENIG_TERM_VERSION=0.3.1-zsq.1
+ARG ENIG_TERM_SHA256=be1643caee25327b9db09682efdc75af998f755635f3ccd2b1173d6dde2d1cd6
 
 FROM node:22-bookworm-slim AS build
 
@@ -106,13 +110,14 @@ RUN set -e \
 #  contentServers.web.wsTerm.root at /opt/enig-term.
 FROM --platform=$BUILDPLATFORM alpine:3.22 AS enig-term
 
+ARG ENIG_TERM_REPO
 ARG ENIG_TERM_VERSION
 ARG ENIG_TERM_SHA256
 
 RUN set -e \
     && cd /tmp \
     && wget -q -O enig-term.tar.gz \
-        "https://github.com/NuSkooler/enig-term/releases/download/v${ENIG_TERM_VERSION}/enig-term-${ENIG_TERM_VERSION}.tar.gz" \
+        "https://github.com/${ENIG_TERM_REPO}/releases/download/v${ENIG_TERM_VERSION}/enig-term-${ENIG_TERM_VERSION}.tar.gz" \
     && echo "${ENIG_TERM_SHA256}  enig-term.tar.gz" | sha256sum -c - \
     && tar -xzf enig-term.tar.gz \
     && test -f "enig-term-${ENIG_TERM_VERSION}/index.html" \

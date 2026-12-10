@@ -252,6 +252,11 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             case '/help':
                 return this.help();
         }
+        //  the hub's own commands (building, the hub's build_building.md
+        //  step 3c): forwarded as typed, the hub saying what it did
+        if (this.live && (this.live.commands || []).some(c => `/${c.name}` === word)) {
+            return this.move('build', { text });
+        }
         //  an exit's name, as /north
         const zone = this.live && this.live.model.myZone();
         const exit = word.slice(1);
@@ -280,6 +285,16 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             '|07/mutes             |08who you muted',
             "|07/report |08name what  tell the hub's admin, with what was just said",
         ].forEach(line => this.addLine(line));
+        //  the hub's own commands, as it explains them
+        const hub = (this.live && this.live.commands) || [];
+        if (hub.length) {
+            this.addLine('|08The hub also reads, where you may build:');
+            for (const c of hub) {
+                this.addLine(
+                    `|07${HubSpace.pipeSafe(c.usage, 60)}|08  ${HubSpace.pipeSafe(c.about, 80)}`
+                );
+            }
+        }
     }
 
     //  ── Places (hub H23) ──
@@ -421,6 +436,14 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             if (object && 'object' === object.type) {
                 return this.lookAt(object);
             }
+            //  something a builder made: where it is, in the hub's words
+            if (object && 'built' === object.type) {
+                this.addLine(`|07${safe(object.said, 400)}`);
+                if (object.description) {
+                    this.addLine(`|07${safe(object.description, 1000)}`);
+                }
+                return;
+            }
             const s = model.standing(found);
             return this.addLine(
                 `|07${safe(model.nameOf(found), 60)}|08${s && s.near ? `, by ${safe(model.nameOf(s.near), 60)}` : found.startsWith('person:') ? ', at the entrance' : ''}.`
@@ -454,6 +477,12 @@ exports.getModule = class HubSpaceModule extends MenuModule {
         for (const e of model.state.entities.values()) {
             if ('object' === e.type && e.mob && e.zone === zone.id) {
                 this.addLine(`|07${safe(e.mob.short, 100)}`);
+            }
+        }
+        //  what builders made here, each where it is in the hub's words
+        for (const e of model.state.entities.values()) {
+            if ('built' === e.type && e.zone === zone.id) {
+                this.addLine(`|07${safe(e.said, 400)}`);
             }
         }
         const boards = [...model.state.entities.values()].filter(

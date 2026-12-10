@@ -730,6 +730,51 @@ describe('The hub space door', () => {
             live.stop();
         });
 
+        it("keeps the hub's command list, and gives a reply of several lines line by line", async () => {
+            let peer;
+            onConnection = ws => {
+                peer = ws;
+                ws.send(JSON.stringify(snapshot()));
+            };
+            const live = new HubSpace.HubLive(settings(), query());
+            const changes = [];
+            const lists = [];
+            const notices = [];
+            live.on('change', () => changes.push(1));
+            live.on('commands', c => lists.push(c));
+            live.on('notice', t => notices.push(t));
+            live.start();
+            await until(() => changes.length, 'the snapshot');
+            peer.send(
+                JSON.stringify({
+                    $type: 'nexus.cyberspace.dev.space.commands',
+                    version: 1,
+                    commands: [
+                        {
+                            name: 'make',
+                            usage: '/make KIND "NAME"',
+                            about: 'make a thing',
+                        },
+                        { name: 'Bad Name', usage: 'x', about: 'y' },
+                    ],
+                })
+            );
+            await until(() => lists.length, 'the commands');
+            assert.deepEqual(live.commands, [
+                { name: 'make', usage: '/make KIND "NAME"', about: 'make a thing' },
+            ]);
+            peer.send(
+                JSON.stringify({
+                    $type: 'nexus.cyberspace.dev.space.notice',
+                    version: 1,
+                    text: '2. made a bench\n1. dug the shed',
+                })
+            );
+            await until(() => notices.length > 1, 'the notice');
+            assert.deepEqual(notices, ['2. made a bench', '1. dug the shed']);
+            live.stop();
+        });
+
         it('stops when the hub refuses it', async () => {
             refuseWith = 403;
             const live = new HubSpace.HubLive(settings(), query());

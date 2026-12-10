@@ -375,7 +375,10 @@ SpaceModel.prototype.findHere = function (text) {
         return person.person;
     }
     for (const e of this.state.entities.values()) {
-        if (('leaf' === e.type || 'object' === e.type) && e.zone === zone.id) {
+        if (
+            ('leaf' === e.type || 'object' === e.type || 'built' === e.type) &&
+            e.zone === zone.id
+        ) {
             if (named(e.id).startsWith(want)) {
                 return e.id;
             }
@@ -867,7 +870,28 @@ class HubLive extends EventEmitter {
                     message.$type.endsWith('.notice') &&
                     'string' === typeof message.text
                 ) {
-                    return this.emit('notice', clean(message.text, 300));
+                    //  a reply of several lines (a building command's
+                    //  /history), each its own
+                    for (const line of message.text.split('\n').slice(0, 20)) {
+                        this.emit('notice', clean(line, 300));
+                    }
+                    return;
+                }
+                //  the commands the hub reads as typed (the hub's
+                //  build_building.md step 3c): forwarded, and in /help
+                if (
+                    message.$type.endsWith('.commands') &&
+                    Array.isArray(message.commands)
+                ) {
+                    this.commands = message.commands
+                        .filter(c => c && /^[a-z][a-z0-9-]{0,31}$/.test(String(c.name)))
+                        .slice(0, 100)
+                        .map(c => ({
+                            name: String(c.name),
+                            usage: clean(c.usage, 200),
+                            about: clean(c.about, 200),
+                        }));
+                    return this.emit('commands', this.commands);
                 }
                 //  something done to a live object in the member's place,
                 //  as it says it (the hub's build_object_actions.md §4)

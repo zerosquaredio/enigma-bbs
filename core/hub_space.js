@@ -438,7 +438,9 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             }
             //  something a builder made: where it is, in the hub's words
             if (object && 'built' === object.type) {
-                this.addLine(`|07${safe(object.said, 400)}`);
+                this.addLine(
+                    `|07${object.draft ? '|08(draft) |07' : ''}${safe(object.said, 400)}`
+                );
                 if (object.description) {
                     this.addLine(`|07${safe(object.description, 1000)}`);
                 }
@@ -468,7 +470,7 @@ exports.getModule = class HubSpaceModule extends MenuModule {
                 ? `|08Here: ${others
                       .map(
                           p =>
-                              `|07${safe(model.nameOf(p.person), 40)}|08${p.near ? ` (by ${p.near === model.you ? 'you' : safe(model.nameOf(p.near), 40)})` : ''}`
+                              `|07${safe(model.nameOf(p.person), 40)}|08${(model.state.entities.get(p.person) || {}).drafting ? ' (building)' : ''}${p.near ? ` (by ${p.near === model.you ? 'you' : safe(model.nameOf(p.near), 40)})` : ''}`
                       )
                       .join('|08, ')}|08.`
                 : '|08Nobody else is here.'
@@ -482,7 +484,7 @@ exports.getModule = class HubSpaceModule extends MenuModule {
         //  what builders made here, each where it is in the hub's words
         for (const e of model.state.entities.values()) {
             if ('built' === e.type && e.zone === zone.id) {
-                this.addLine(`|07${safe(e.said, 400)}`);
+                this.addLine(`|07${e.draft ? '|08(draft) |07' : ''}${safe(e.said, 400)}`);
             }
         }
         const boards = [...model.state.entities.values()].filter(

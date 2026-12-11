@@ -436,6 +436,32 @@ describe("AT publishing: the board's rooms", () => {
         assert.match(result.refused[0].reason, /its "enter" is who may go in/);
     });
 
+    it('publishes what may be carried in and out, the mobs it takes, and its resets, and refuses what it cannot', async () => {
+        testConfig.atProto.publishing.places = [
+            reading({
+                items: { in: true, max: 5 },
+                mobs: { visitors: 'any', max: 3 },
+                reset: { empty: 30 },
+            }),
+            hall({ reset: { every: 0 } }),
+        ];
+        const result = await call(Places.publishPlaces);
+        assert.deepEqual(result.added, ['reading']);
+        const r = repo[PlaceType].reading;
+        assert.deepEqual(
+            [r.items, r.mobs, r.reset],
+            [{ in: true, max: 5 }, { visitors: 'any', max: 3 }, { empty: 30 }]
+        );
+        assert.match(result.refused[0].reason, /its "reset" is/);
+        testConfig.atProto.publishing.places = [
+            reading({ items: { in: 'yes' } }),
+            hall({ mobs: { visitors: 'some' } }),
+        ];
+        const bad = await call(Places.publishPlaces);
+        assert.match(bad.refused[0].reason, /its "items" are/);
+        assert.match(bad.refused[1].reason, /its "mobs" are/);
+    });
+
     it('publishes ways into its text worlds, and refuses ones it cannot', async () => {
         testConfig.atProto.publishing.places = [
             reading({

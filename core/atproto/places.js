@@ -271,6 +271,56 @@ function places(config) {
                 `its spot "${text(stray, 40)}" isn't one of its exits, "exit:${WayOut}" or one of its portals`
             );
         }
+        //  what may be carried out and in, the mobs it takes, and when it's
+        //  put back as built (the hub's build_building.md §10.3, §10.4)
+        const whole = (n, lo, hi) => Number.isInteger(n) && n >= lo && n <= hi;
+        if (
+            undefined !== e.items &&
+            !(
+                _.isPlainObject(e.items) &&
+                Object.keys(e.items).every(k => ['in', 'out', 'max'].includes(k)) &&
+                [undefined, true, false].includes(e.items.in) &&
+                [undefined, true, false].includes(e.items.out) &&
+                (undefined === e.items.max || whole(e.items.max, 0, 50))
+            )
+        ) {
+            return refuse(
+                label,
+                'its "items" are { "in": true, "out": true, "max": 20 }: whether things may be carried in and out, and how many from elsewhere it holds (0 to 50); each optional'
+            );
+        }
+        const visitors = _.get(e, 'mobs.visitors');
+        if (
+            undefined !== e.mobs &&
+            !(
+                _.isPlainObject(e.mobs) &&
+                Object.keys(e.mobs).every(k => ['visitors', 'max'].includes(k)) &&
+                (undefined === visitors ||
+                    ['none', 'own', 'any'].includes(visitors) ||
+                    null !== setsOf(visitors)) &&
+                (undefined === e.mobs.max || whole(e.mobs.max, 0, 50))
+            )
+        ) {
+            return refuse(
+                label,
+                'its "mobs" are { "visitors": "none" | "own" | "any" | [ sets of people ], "max": 5 }: the visiting mobs it takes; each optional'
+            );
+        }
+        if (
+            undefined !== e.reset &&
+            !(
+                _.isPlainObject(e.reset) &&
+                Object.keys(e.reset).every(k => ['every', 'empty'].includes(k)) &&
+                (undefined !== e.reset.every || undefined !== e.reset.empty) &&
+                (undefined === e.reset.every || whole(e.reset.every, 1, 720)) &&
+                (undefined === e.reset.empty || whole(e.reset.empty, 1, 1440))
+            )
+        ) {
+            return refuse(
+                label,
+                'its "reset" is { "every": 6, "empty": 15 }: put back as built every so many hours (1 to 720), and/or once empty so many minutes (1 to 1440)'
+            );
+        }
         let way = undefined;
         if (undefined !== e.door) {
             const doorName = _.isPlainObject(e.door) ? wayName(e.door.name) : undefined;
@@ -299,6 +349,19 @@ function places(config) {
             exits: exits.map(x => ({ name: wayName(x.name), to: x.to.trim() })),
             door: way,
             enter,
+            items: e.items,
+            mobs: e.mobs
+                ? _.omitBy(
+                      {
+                          visitors: Array.isArray(e.mobs.visitors)
+                              ? setsOf(e.mobs.visitors)
+                              : e.mobs.visitors,
+                          max: e.mobs.max,
+                      },
+                      _.isUndefined
+                  )
+                : undefined,
+            reset: e.reset,
             //  paths on the board, read as it publishes (roomFiles())
             modelPath: text(e.model, 4096),
             soundPath: text(e.sound, 4096),
@@ -467,6 +530,9 @@ function buildPlace(p, config = Config(), now = new Date(), files = {}) {
             door: p.door,
             enter: p.enter,
             portals: p.portals,
+            items: p.items,
+            mobs: p.mobs,
+            reset: p.reset,
             model: fileRef(files.model),
             modelCredit: files.model ? _.get(p, 'credits.model') : undefined,
             sound: fileRef(files.sound),

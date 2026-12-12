@@ -136,6 +136,9 @@ function buildManifest(entries, config = Config(), now = new Date()) {
                     kind: e.kind,
                     mediaType: e.mediaType,
                     for: e.for,
+                    //  the level it was made for, and how (leaf 1.1)
+                    level: e.level,
+                    made: e.made,
                 },
                 _.isUndefined
             )

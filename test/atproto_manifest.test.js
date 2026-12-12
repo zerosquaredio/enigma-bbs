@@ -223,7 +223,7 @@ describe("AT publishing: the board's manifest", () => {
         assert.equal(record.$type, ManifestType);
         assert.deepEqual(record.protocols, [
             { name: 'board', version: '1.0' },
-            { name: 'leaf', version: '1.0' },
+            { name: 'leaf', version: '1.1' },
         ]);
         assert.deepEqual(record.files, [
             {
@@ -350,6 +350,43 @@ describe("AT publishing: the board's manifest", () => {
         assert.deepEqual(served.body, door);
     });
 
+    it("lists a look for each level it is made for, and how it was made (the hub's asset levels, step 1)", async () => {
+        const glb = n => {
+            const b = Buffer.alloc(12 + n);
+            b.write('glTF', 0, 'latin1');
+            b.writeUInt32LE(2, 4);
+            b.writeUInt32LE(12 + n, 8);
+            return b;
+        };
+        const light = glb(0);
+        const full = glb(4);
+        fs.writeFileSync(paths.join(root, 'door.glb'), light);
+        fs.writeFileSync(paths.join(root, 'door-full.glb'), full);
+        fs.writeFileSync(paths.join(root, 'hum.ogg'), Buffer.from('x'));
+        testConfig.atProto.publishing.looks = {
+            door: {
+                '3d-light': paths.join(root, 'door.glb'),
+                '3d-full': { path: paths.join(root, 'door-full.glb'), made: 'checked' },
+                '3d-ultra': paths.join(root, 'door.glb'),
+                map: paths.join(root, 'door.glb'),
+            },
+            person: {
+                '3d-light': { path: paths.join(root, 'door.glb'), made: 'guessed' },
+            },
+            sound: { '3d-light': paths.join(root, 'hum.ogg') },
+        };
+        grant(Const.boardScope('nexus.cyberspace.dev'));
+        await call(Publishing.publishContent);
+        assert.deepEqual(
+            repo[ManifestType].self.files.map(f => [f.sha256, f.for, f.level, f.made]),
+            [
+                [sha(light), 'slot:door', '3d-light', undefined],
+                [sha(full), 'slot:door', '3d-full', 'checked'],
+            ],
+            "a level a model can't be, a made that isn't hand or checked, and a sound's level: left out"
+        );
+    });
+
     it("lists the splash only as the sysop agreed to it, and leaves serving it to the splash's check", async () => {
         testConfig.atProto.publishing.splash = { art: 'LOGO' };
         write(paths.join(root, 'general'), 'LOGO.ANS', Logo);
@@ -432,7 +469,7 @@ describe("AT publishing: the board's manifest", () => {
         const found = await get(url(sha(Skull)));
         assert.equal(found.statusCode, 200);
         assert.equal(found.headers['Content-Type'], 'text/x-ansi');
-        assert.equal(found.headers['Cyberspace-Protocol'], 'leaf=1.0');
+        assert.equal(found.headers['Cyberspace-Protocol'], 'leaf=1.1');
         assert.deepEqual(found.body, Skull);
         assert.equal((await get(url(sha(Logo)))).statusCode, 404);
     });

@@ -13,6 +13,14 @@
 //  "/path/figure.glb", "floor": "/path/tiles.png", "sound":
 //  "/path/hum.ogg" }, paths absolute or relative to the board's directory.
 //
+//  A slot may have a file for each level it's made for (the hub's
+//  build_asset_levels.md, step 1): { "door": { "3d-light": "/path/door.glb",
+//  "3d-full": { "path": "/path/door-full.glb", "made": "checked" } } }.
+//  made: "hand" (by a person, as a path alone says) or "checked" (drafted
+//  by a tool and looked over). A path alone is the level its kind is drawn
+//  at: a model 3d-light, a floor's or a wall's picture 3d-light, any other
+//  picture the map's. A sound has no level.
+//
 const Log = require('../logger').log;
 
 const _ = require('lodash');
@@ -33,6 +41,13 @@ exports.Slots = {
 //  an object of one type: "object:<type>"
 const ObjectTypeRe = /^object:[a-z][a-z0-9-]{0,63}$/;
 exports.PictureMaxBytes = 2 * 1024 * 1024;
+//  the levels a file of each kind may be made for
+exports.LevelsFor = {
+    model: ['3d-light', '3d-standard', '3d-full'],
+    picture: ['map', '3d-light', '3d-standard', '3d-full'],
+    sound: [],
+};
+exports.Mades = ['hand', 'checked'];
 exports.lookFiles = lookFiles;
 exports.kindOf = kindOf;
 
@@ -87,26 +102,61 @@ function lookFiles(config, cb) {
         );
         return setImmediate(() => cb({ files, refused }));
     }
-    const slots = Object.keys(given);
-    const next = i => {
-        if (i >= slots.length) {
-            return cb({ files, refused });
-        }
-        const slot = slots[i];
-        const path = given[slot];
+    //  each slot's files: a path alone, or one for each level
+    const wanted = [];
+    for (const slot of Object.keys(given)) {
         const kind = kindOf(slot);
         if (!kind) {
             refuse(
                 slot,
                 `"${slot}" isn't a slot: one of ${Object.keys(exports.Slots).join(', ')}, or object:<type>`
             );
-            return next(i + 1);
+            continue;
         }
+        const value = given[slot];
+        if (_.isString(value)) {
+            wanted.push({ slot, kind, path: value });
+            continue;
+        }
+        if (!_.isPlainObject(value) || _.isEmpty(value)) {
+            refuse(
+                slot,
+                'its look is a path to a file, or { "LEVEL": path } for each level'
+            );
+            continue;
+        }
+        for (const level of Object.keys(value)) {
+            const at = value[level];
+            const entry = `${slot} ${level}`;
+            if (!exports.LevelsFor[kind].includes(level)) {
+                refuse(
+                    entry,
+                    exports.LevelsFor[kind].length
+                        ? `a ${kind} is made for one of ${exports.LevelsFor[kind].join(', ')}`
+                        : `a ${kind} has no level: give its path alone`
+                );
+                continue;
+            }
+            const path = _.isPlainObject(at) ? at.path : at;
+            const made = _.isPlainObject(at) ? at.made : undefined;
+            if (undefined !== made && !exports.Mades.includes(made)) {
+                refuse(entry, 'how it was made ("made") is "hand" or "checked"');
+                continue;
+            }
+            wanted.push({ slot, kind, path, level, made });
+        }
+    }
+    const next = i => {
+        if (i >= wanted.length) {
+            return cb({ files, refused });
+        }
+        const { slot, kind, path, level, made } = wanted[i];
+        const entry = level ? `${slot} ${level}` : slot;
         if (!_.isString(path) || !path.trim()) {
-            refuse(slot, 'its look is a path to a file');
+            refuse(entry, 'its look is a path to a file');
             return next(i + 1);
         }
-        const what = `${slot} look`;
+        const what = `${entry} look`;
         const [mediaType, maxBytes, limit] =
             'model' === kind
                 ? [
@@ -129,7 +179,7 @@ function lookFiles(config, cb) {
             (problem, file) => {
                 if (problem) {
                     refuse(
-                        slot,
+                        entry,
                         problem.missing
                             ? `${problem.missing} isn't there`
                             : problem.reason
@@ -149,7 +199,7 @@ function lookFiles(config, cb) {
                     reason = type ? null : 'it is not a PNG or JPEG picture';
                 }
                 if (reason) {
-                    refuse(slot, reason);
+                    refuse(entry, reason);
                     return next(i + 1);
                 }
                 files.push({
@@ -159,6 +209,8 @@ function lookFiles(config, cb) {
                     mediaType: type,
                     for: `slot:${slot}`,
                     path: file.path,
+                    ...(level ? { level } : {}),
+                    ...(made ? { made } : {}),
                 });
                 return next(i + 1);
             },

@@ -11,7 +11,8 @@
 exports.Header = 'Cyberspace-Protocol';
 exports.Board = 'board=1.0';
 exports.Space = 'space=1.0';
-exports.Leaf = 'leaf=1.0';
+//  1.1: a manifest's files say their level and how they were made
+exports.Leaf = 'leaf=1.1';
 
 //  The board's calls by their XRPC names
 exports.Xrpc = {

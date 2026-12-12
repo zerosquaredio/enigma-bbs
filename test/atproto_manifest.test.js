@@ -358,30 +358,30 @@ describe("AT publishing: the board's manifest", () => {
             b.writeUInt32LE(12 + n, 8);
             return b;
         };
-        const light = glb(0);
-        const full = glb(4);
-        fs.writeFileSync(paths.join(root, 'door.glb'), light);
-        fs.writeFileSync(paths.join(root, 'door-full.glb'), full);
+        const full = glb(0);
+        const low = glb(4);
+        fs.writeFileSync(paths.join(root, 'door.glb'), full);
+        fs.writeFileSync(paths.join(root, 'door-low.glb'), low);
         fs.writeFileSync(paths.join(root, 'hum.ogg'), Buffer.from('x'));
         testConfig.atProto.publishing.looks = {
             door: {
-                '3d-light': paths.join(root, 'door.glb'),
-                '3d-full': { path: paths.join(root, 'door-full.glb'), made: 'checked' },
+                '3d': paths.join(root, 'door.glb'),
+                '3d-low': { path: paths.join(root, 'door-low.glb'), made: 'checked' },
                 '3d-ultra': paths.join(root, 'door.glb'),
                 map: paths.join(root, 'door.glb'),
             },
             person: {
-                '3d-light': { path: paths.join(root, 'door.glb'), made: 'guessed' },
+                '3d': { path: paths.join(root, 'door.glb'), made: 'guessed' },
             },
-            sound: { '3d-light': paths.join(root, 'hum.ogg') },
+            sound: { '3d': paths.join(root, 'hum.ogg') },
         };
         grant(Const.boardScope('nexus.cyberspace.dev'));
         await call(Publishing.publishContent);
         assert.deepEqual(
             repo[ManifestType].self.files.map(f => [f.sha256, f.for, f.level, f.made]),
             [
-                [sha(light), 'slot:door', '3d-light', undefined],
-                [sha(full), 'slot:door', '3d-full', 'checked'],
+                [sha(full), 'slot:door', '3d', undefined],
+                [sha(low), 'slot:door', '3d-low', 'checked'],
             ],
             "a level a model can't be, a made that isn't hand or checked, and a sound's level: left out"
         );

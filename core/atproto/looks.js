@@ -14,12 +14,14 @@
 //  "/path/hum.ogg" }, paths absolute or relative to the board's directory.
 //
 //  A slot may have a file for each level it's made for (the hub's
-//  build_asset_levels.md, step 1): { "door": { "3d-light": "/path/door.glb",
-//  "3d-full": { "path": "/path/door-full.glb", "made": "checked" } } }.
-//  made: "hand" (by a person, as a path alone says) or "checked" (drafted
-//  by a tool and looked over). A path alone is the level its kind is drawn
-//  at: a model 3d-light, a floor's or a wall's picture 3d-light, any other
-//  picture the map's. A sound has no level.
+//  build_asset_levels.md, decisions 3 and 6): { "door": { "3d":
+//  "/path/door.glb", "3d-low": { "path": "/path/door-low.glb", "made":
+//  "checked" } } }. 3d is a model's one full version; 3d-low a lighter one
+//  made by hand for phones and standalone headsets, drawn there in place
+//  of the full one cut down. made: "hand" (by a person, as a path alone
+//  says) or "checked" (drafted by a tool and looked over). A path alone is
+//  its kind's usual level: a model 3d, a floor's or a wall's picture 3d,
+//  any other picture the map's. A sound has no level.
 //
 const Log = require('../logger').log;
 
@@ -43,8 +45,8 @@ const ObjectTypeRe = /^object:[a-z][a-z0-9-]{0,63}$/;
 exports.PictureMaxBytes = 2 * 1024 * 1024;
 //  the levels a file of each kind may be made for
 exports.LevelsFor = {
-    model: ['3d-light', '3d-standard', '3d-full'],
-    picture: ['map', '3d-light', '3d-standard', '3d-full'],
+    model: ['3d-low', '3d'],
+    picture: ['map', '3d-low', '3d'],
     sound: [],
 };
 exports.Mades = ['hand', 'checked'];

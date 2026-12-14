@@ -37,6 +37,20 @@ exports.placeToFinal = record => {
                     at: pairInCm(f.at),
                     up: undefined === f.up ? undefined : cm(f.up),
                     turn: undefined === f.turn ? undefined : Math.round(f.turn),
+                    seats: f.seats
+                        ? f.seats.map(s =>
+                              _.omitBy(
+                                  {
+                                      at: s.at.map(cm),
+                                      facing:
+                                          undefined === s.facing
+                                              ? undefined
+                                              : Math.round(s.facing),
+                                  },
+                                  _.isUndefined
+                              )
+                          )
+                        : undefined,
                 },
                 _.isUndefined
             )

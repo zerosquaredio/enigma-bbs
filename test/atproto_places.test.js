@@ -252,6 +252,10 @@ describe("AT publishing: the board's rooms", () => {
                         modelCredit: credit,
                         at: [-4.04, 0.2],
                         turn: 90,
+                        seats: [
+                            { at: [-0.6, 0.45, 0.1] },
+                            { at: [0.6, 0.45, 0.1], facing: 10 },
+                        ],
                     },
                     {
                         name: 'lamp',
@@ -274,6 +278,10 @@ describe("AT publishing: the board's rooms", () => {
                 ],
             }),
             hall({ name: 'nowhere', furniture: [{ name: 'a', model, at: 'here' }] }),
+            hall({
+                name: 'perched',
+                furniture: [{ name: 'a', model, at: [0, 0], seats: [{ at: [0, 1] }] }],
+            }),
             hall(),
         ];
         const result = await call(Places.publishPlaces);
@@ -285,6 +293,7 @@ describe("AT publishing: the board's rooms", () => {
                 modelCredit: credit,
                 at: [-4.04, 0.2],
                 turn: 90,
+                seats: [{ at: [-0.6, 0.45, 0.1] }, { at: [0.6, 0.45, 0.1], facing: 10 }],
             },
             {
                 name: 'shelf',
@@ -299,16 +308,32 @@ describe("AT publishing: the board's rooms", () => {
         );
         assert.deepEqual(
             result.refused.map(x => x.entry),
-            ['twice', 'nowhere', 'reading'],
-            'a name twice, or no place, refused; a bad model left out, the room published'
+            ['twice', 'nowhere', 'perched', 'reading'],
+            'a name twice, no place, or a seat not [x, y, z], refused; a bad model left out, the room published'
         );
-        assert.match(result.refused[2].reason, /furniture "lamp"/);
+        assert.match(result.refused[3].reason, /furniture "lamp"/);
         //  in centimetres, under the final names
         assert.deepEqual(
             require('../core/atproto/shapes').placeToFinal({
-                furniture: [{ name: 'sofa', at: [-4.044, 0.2], up: 1.2, turn: 89.6 }],
+                furniture: [
+                    {
+                        name: 'sofa',
+                        at: [-4.044, 0.2],
+                        up: 1.2,
+                        turn: 89.6,
+                        seats: [{ at: [-0.6, 0.45, 0.1], facing: 10 }],
+                    },
+                ],
             }).furniture,
-            [{ name: 'sofa', at: [-404, 20], up: 120, turn: 90 }]
+            [
+                {
+                    name: 'sofa',
+                    at: [-404, 20],
+                    up: 120,
+                    turn: 90,
+                    seats: [{ at: [-60, 45, 10], facing: 10 }],
+                },
+            ]
         );
     });
 

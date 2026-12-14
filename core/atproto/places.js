@@ -40,6 +40,27 @@ exports.MaxPlaces = 50;
 exports.MaxExits = 10;
 exports.MaxSpotsBytes = 2048;
 exports.MaxFurniture = 64;
+
+//  A piece of furniture's seats as its config gives them: up to 8, each
+//  { at: [ x, y, z ] } in metres in the model's own frame, and a facing in
+//  degrees if given; null when they aren't
+function seatsOf(v) {
+    const ok =
+        Array.isArray(v) &&
+        v.length <= 8 &&
+        v.every(
+            s =>
+                _.isPlainObject(s) &&
+                Array.isArray(s.at) &&
+                3 === s.at.length &&
+                s.at.every(n => _.isFinite(n) && Math.abs(n) <= 50) &&
+                (undefined === s.facing ||
+                    (_.isFinite(s.facing) && Math.abs(s.facing) <= 360))
+        );
+    return ok
+        ? v.map(s => _.omitBy({ at: s.at, facing: s.facing || undefined }, _.isUndefined))
+        : null;
+}
 //  the largest room sound published: what hubs take by default
 exports.SoundMaxBytes = 4 * 1024 * 1024;
 exports.isOggAudio = isOggAudio;
@@ -353,11 +374,12 @@ function places(config) {
                     (undefined !== f.up &&
                         !(_.isFinite(f.up) && f.up >= 0 && f.up <= MaxSide)) ||
                     (undefined !== f.turn &&
-                        !(_.isFinite(f.turn) && Math.abs(f.turn) <= 360))
+                        !(_.isFinite(f.turn) && Math.abs(f.turn) <= 360)) ||
+                    (undefined !== f.seats && !seatsOf(f.seats))
                 ) {
                     return refuse(
                         label,
-                        `${what} is { "name": "sofa", "model": "/path/sofa.glb", "at": [ across, deep ], "up": metres, "turn": degrees }: a name of its own in lower case, a path, where it stands from the room's middle in metres, and if given how high and how turned`
+                        `${what} is { "name": "sofa", "model": "/path/sofa.glb", "at": [ across, deep ], "up": metres, "turn": degrees, "seats": [ { "at": [ x, y, z ], "facing": degrees } ] }: a name of its own in lower case, a path, where it stands from the room's middle in metres, and if given how high, how turned, and up to 8 seats in the model's own frame`
                     );
                 }
                 let credit = undefined;
@@ -379,6 +401,8 @@ function places(config) {
                             at: f.at,
                             up: f.up || undefined,
                             turn: f.turn || undefined,
+                            seats:
+                                f.seats && f.seats.length ? seatsOf(f.seats) : undefined,
                         },
                         _.isUndefined
                     )
@@ -654,6 +678,7 @@ function furnitureOf(p, files) {
                     at: f.at,
                     up: f.up,
                     turn: f.turn,
+                    seats: f.seats,
                 },
                 _.isUndefined
             )

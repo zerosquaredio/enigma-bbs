@@ -857,6 +857,19 @@ module.exports = () => {
                 //  may use the sign-in, besides the board's own web address
                 allowedOrigins: [],
             },
+
+            //  A copy of the board account's repository on the board, kept
+            //  whenever the account changes (checked every checkMinutes, and
+            //  after publishing): repo.car (the whole repository, signed, as
+            //  a new account host can import it), a copy for each of the last
+            //  keepDays days, and each record as JSON under records/. Path:
+            //  "" for <paths.db>/atproto
+            backup: {
+                enabled: true,
+                path: '',
+                checkMinutes: 10,
+                keepDays: 14,
+            },
         },
 
         infoExtractUtils: {

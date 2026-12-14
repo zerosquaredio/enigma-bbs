@@ -1095,9 +1095,19 @@ function startup(cb) {
         }
         if (account) {
             publishListing(_.noop);
-            exports.publishContent(_.noop);
+            //  and the account's copy on the board, once published
+            exports.publishContent(() => Backup.check(accountOrNull));
         }
     };
+    const accountOrNull = () => {
+        try {
+            return getBoardAccount();
+        } catch (e) {
+            return null;
+        }
+    };
+    const Backup = require('./backup');
+    Backup.startup(accountOrNull);
 
     setImmediate(refresh);
     setInterval(refresh, ListingRefreshMs).unref();

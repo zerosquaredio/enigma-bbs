@@ -68,6 +68,7 @@ exports.restore = restore;
 exports.revoke = revoke;
 exports.boardRequest = boardRequest;
 exports.boardUploadBlob = boardUploadBlob;
+exports.boardRequestBytes = boardRequestBytes;
 exports.revokeBoard = revokeBoard;
 
 //  For tests: substitute the library, and forget the clients between cases
@@ -503,6 +504,41 @@ function boardUploadBlob(did, body, mediaType, cb) {
                                 throw err;
                             }
                             return parsed.blob;
+                        })
+                    )
+            ),
+        cb
+    );
+}
+
+//
+//  A query of the board account's host whose answer is bytes, not JSON (the
+//  account's repository as a CAR file, com.atproto.sync.getRepo): calls back
+//  with a Buffer
+//
+function boardRequestBytes(did, nsid, params, cb) {
+    if (!boardClient) {
+        const err = Errors.UnexpectedState(
+            'Publishing (atProto.publishing) is not enabled'
+        );
+        return setImmediate(() => cb(err));
+    }
+    const query = params ? `?${new URLSearchParams(_.omitBy(params, _.isNil))}` : '';
+    return settle(
+        () =>
+            boardClient.restore(did).then(session =>
+                session
+                    .fetchHandler(`/xrpc/${nsid}${query}`, { method: 'GET' })
+                    .then(resp =>
+                        resp.arrayBuffer().then(body => {
+                            if (!resp.ok) {
+                                const err = Errors.General(
+                                    `${nsid} failed (${resp.status})`
+                                );
+                                err.status = resp.status;
+                                throw err;
+                            }
+                            return Buffer.from(body);
                         })
                     )
             ),

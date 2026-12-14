@@ -37,6 +37,9 @@ exports.placeToFinal = record => {
                     at: pairInCm(f.at),
                     up: undefined === f.up ? undefined : cm(f.up),
                     turn: undefined === f.turn ? undefined : Math.round(f.turn),
+                    seatTurning: f.seatTurning
+                        ? f.seatTurning.map(Math.round)
+                        : undefined,
                     seats: f.seats
                         ? f.seats.map(s =>
                               _.omitBy(
@@ -46,6 +49,9 @@ exports.placeToFinal = record => {
                                           undefined === s.facing
                                               ? undefined
                                               : Math.round(s.facing),
+                                      turning: s.turning
+                                          ? s.turning.map(Math.round)
+                                          : undefined,
                                   },
                                   _.isUndefined
                               )

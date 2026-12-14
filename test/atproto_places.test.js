@@ -252,8 +252,9 @@ describe("AT publishing: the board's rooms", () => {
                         modelCredit: credit,
                         at: [-4.04, 0.2],
                         turn: 90,
+                        seatTurning: 30,
                         seats: [
-                            { at: [-0.6, 0.45, 0.1] },
+                            { at: [-0.6, 0.45, 0.1], turning: [-60, 0] },
                             { at: [0.6, 0.45, 0.1], facing: 10 },
                         ],
                     },
@@ -282,6 +283,17 @@ describe("AT publishing: the board's rooms", () => {
                 name: 'perched',
                 furniture: [{ name: 'a', model, at: [0, 0], seats: [{ at: [0, 1] }] }],
             }),
+            hall({
+                name: 'spun',
+                furniture: [
+                    {
+                        name: 'a',
+                        model,
+                        at: [0, 0],
+                        seats: [{ at: [0, 1, 0], turning: [10, 20] }],
+                    },
+                ],
+            }),
             hall(),
         ];
         const result = await call(Places.publishPlaces);
@@ -293,7 +305,11 @@ describe("AT publishing: the board's rooms", () => {
                 modelCredit: credit,
                 at: [-4.04, 0.2],
                 turn: 90,
-                seats: [{ at: [-0.6, 0.45, 0.1] }, { at: [0.6, 0.45, 0.1], facing: 10 }],
+                seats: [
+                    { at: [-0.6, 0.45, 0.1], turning: [-60, 0] },
+                    { at: [0.6, 0.45, 0.1], facing: 10 },
+                ],
+                seatTurning: [-30, 30],
             },
             {
                 name: 'shelf',
@@ -308,10 +324,10 @@ describe("AT publishing: the board's rooms", () => {
         );
         assert.deepEqual(
             result.refused.map(x => x.entry),
-            ['twice', 'nowhere', 'perched', 'reading'],
+            ['twice', 'nowhere', 'perched', 'spun', 'reading'],
             'a name twice, no place, or a seat not [x, y, z], refused; a bad model left out, the room published'
         );
-        assert.match(result.refused[3].reason, /furniture "lamp"/);
+        assert.match(result.refused[4].reason, /furniture "lamp"/);
         //  in centimetres, under the final names
         assert.deepEqual(
             require('../core/atproto/shapes').placeToFinal({
@@ -321,7 +337,10 @@ describe("AT publishing: the board's rooms", () => {
                         at: [-4.044, 0.2],
                         up: 1.2,
                         turn: 89.6,
-                        seats: [{ at: [-0.6, 0.45, 0.1], facing: 10 }],
+                        seatTurning: [-30, 30],
+                        seats: [
+                            { at: [-0.6, 0.45, 0.1], facing: 10, turning: [-60.2, 0] },
+                        ],
                     },
                 ],
             }).furniture,
@@ -331,7 +350,8 @@ describe("AT publishing: the board's rooms", () => {
                     at: [-404, 20],
                     up: 120,
                     turn: 90,
-                    seats: [{ at: [-60, 45, 10], facing: 10 }],
+                    seatTurning: [-30, 30],
+                    seats: [{ at: [-60, 45, 10], facing: 10, turning: [-60, 0] }],
                 },
             ]
         );

@@ -41,9 +41,30 @@ exports.MaxExits = 10;
 exports.MaxSpotsBytes = 2048;
 exports.MaxFurniture = 64;
 
+//  How far one sitting on a seat may turn from its facing, as a config
+//  gives it: a number N (0 to 180), N either way; or [ left, right ] in
+//  degrees, left -180 to 0, right 0 to 180. As [ left, right ]; null when
+//  it's neither
+function turningOf(v) {
+    if (_.isFinite(v)) {
+        return v >= 0 && v <= 180 ? [v ? -v : 0, v] : null;
+    }
+    return Array.isArray(v) &&
+        2 === v.length &&
+        _.isFinite(v[0]) &&
+        _.isFinite(v[1]) &&
+        v[0] >= -180 &&
+        v[0] <= 0 &&
+        v[1] >= 0 &&
+        v[1] <= 180
+        ? [v[0], v[1]]
+        : null;
+}
+
 //  A piece of furniture's seats as its config gives them: up to 8, each
 //  { at: [ x, y, z ] } in metres in the model's own frame, and a facing in
-//  degrees if given; null when they aren't
+//  degrees and how far a sitter may turn (turningOf) if given; null when
+//  they aren't
 function seatsOf(v) {
     const ok =
         Array.isArray(v) &&
@@ -55,10 +76,20 @@ function seatsOf(v) {
                 3 === s.at.length &&
                 s.at.every(n => _.isFinite(n) && Math.abs(n) <= 50) &&
                 (undefined === s.facing ||
-                    (_.isFinite(s.facing) && Math.abs(s.facing) <= 360))
+                    (_.isFinite(s.facing) && Math.abs(s.facing) <= 360)) &&
+                (undefined === s.turning || turningOf(s.turning))
         );
     return ok
-        ? v.map(s => _.omitBy({ at: s.at, facing: s.facing || undefined }, _.isUndefined))
+        ? v.map(s =>
+              _.omitBy(
+                  {
+                      at: s.at,
+                      facing: s.facing || undefined,
+                      turning: undefined === s.turning ? undefined : turningOf(s.turning),
+                  },
+                  _.isUndefined
+              )
+          )
         : null;
 }
 //  the largest room sound published: what hubs take by default
@@ -375,11 +406,12 @@ function places(config) {
                         !(_.isFinite(f.up) && f.up >= 0 && f.up <= MaxSide)) ||
                     (undefined !== f.turn &&
                         !(_.isFinite(f.turn) && Math.abs(f.turn) <= 360)) ||
-                    (undefined !== f.seats && !seatsOf(f.seats))
+                    (undefined !== f.seats && !seatsOf(f.seats)) ||
+                    (undefined !== f.seatTurning && !turningOf(f.seatTurning))
                 ) {
                     return refuse(
                         label,
-                        `${what} is { "name": "sofa", "model": "/path/sofa.glb", "at": [ across, deep ], "up": metres, "turn": degrees, "seats": [ { "at": [ x, y, z ], "facing": degrees } ] }: a name of its own in lower case, a path, where it stands from the room's middle in metres, and if given how high, how turned, and up to 8 seats in the model's own frame`
+                        `${what} is { "name": "sofa", "model": "/path/sofa.glb", "at": [ across, deep ], "up": metres, "turn": degrees, "seats": [ { "at": [ x, y, z ], "facing": degrees, "turning": 45 } ], "seatTurning": [ -60, 0 ] }: a name of its own in lower case, a path, where it stands from the room's middle in metres, and if given how high, how turned, and up to 8 seats in the model's own frame, each turning (or all, seatTurning) up to 180 degrees either way, or [ left, right ] with left 0 or less`
                     );
                 }
                 let credit = undefined;
@@ -403,6 +435,10 @@ function places(config) {
                             turn: f.turn || undefined,
                             seats:
                                 f.seats && f.seats.length ? seatsOf(f.seats) : undefined,
+                            seatTurning:
+                                f.seats && f.seats.length && undefined !== f.seatTurning
+                                    ? turningOf(f.seatTurning)
+                                    : undefined,
                         },
                         _.isUndefined
                     )
@@ -679,6 +715,7 @@ function furnitureOf(p, files) {
                     up: f.up,
                     turn: f.turn,
                     seats: f.seats,
+                    seatTurning: f.seatTurning,
                 },
                 _.isUndefined
             )

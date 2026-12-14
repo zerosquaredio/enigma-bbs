@@ -23,6 +23,11 @@
 //  its kind's usual level: a model 3d, a floor's or a wall's picture 3d,
 //  any other picture the map's. A sound has no level.
 //
+//  Beside the levels, a look's credit, as its licence asks (the same as a
+//  room's modelCredit): { "door": { "3d": "/path/door.glb", "credit": {
+//  "text": "Doors by Ana", "url": "https://...", "licence": "CC-BY-4.0",
+//  "licenceUrl": "https://..." } } }, listed with each of its files.
+//
 const Log = require('../logger').log;
 
 const _ = require('lodash');
@@ -120,14 +125,25 @@ function lookFiles(config, cb) {
             wanted.push({ slot, kind, path: value });
             continue;
         }
-        if (!_.isPlainObject(value) || _.isEmpty(value)) {
+        if (!_.isPlainObject(value) || _.isEmpty(_.omit(value, 'credit'))) {
             refuse(
                 slot,
                 'its look is a path to a file, or { "LEVEL": path } for each level'
             );
             continue;
         }
-        for (const level of Object.keys(value)) {
+        let credit;
+        if (undefined !== value.credit) {
+            credit = Places.creditOf(value.credit);
+            if (!credit) {
+                refuse(
+                    slot,
+                    'its "credit" is { "text": "Doors by Ana", "url": "https://...", "licence": "CC-BY-4.0", "licenceUrl": "https://..." }: the text needed, the links https'
+                );
+                continue;
+            }
+        }
+        for (const level of Object.keys(value).filter(k => 'credit' !== k)) {
             const at = value[level];
             const entry = `${slot} ${level}`;
             if (!exports.LevelsFor[kind].includes(level)) {
@@ -145,14 +161,14 @@ function lookFiles(config, cb) {
                 refuse(entry, 'how it was made ("made") is "hand" or "checked"');
                 continue;
             }
-            wanted.push({ slot, kind, path, level, made });
+            wanted.push({ slot, kind, path, level, made, credit });
         }
     }
     const next = i => {
         if (i >= wanted.length) {
             return cb({ files, refused });
         }
-        const { slot, kind, path, level, made } = wanted[i];
+        const { slot, kind, path, level, made, credit } = wanted[i];
         const entry = level ? `${slot} ${level}` : slot;
         if (!_.isString(path) || !path.trim()) {
             refuse(entry, 'its look is a path to a file');
@@ -213,6 +229,7 @@ function lookFiles(config, cb) {
                     path: file.path,
                     ...(level ? { level } : {}),
                     ...(made ? { made } : {}),
+                    ...(credit ? { credit } : {}),
                 });
                 return next(i + 1);
             },

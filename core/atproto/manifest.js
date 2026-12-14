@@ -206,6 +206,8 @@ function buildManifest(entries, config = Config(), now = new Date()) {
                     //  the level it was made for, and how (leaf 1.1)
                     level: e.level,
                     made: e.made,
+                    //  who made a slot's look, and its licence
+                    credit: e.credit,
                 },
                 _.isUndefined
             )

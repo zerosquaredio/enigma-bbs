@@ -35,7 +35,7 @@ describe("AT publishing: the board's manifest", () => {
     let previousDb;
     let AtProtoOAuth;
     let Publishing;
-    let Manifest;
+    let Manifest, Looks;
     let Const;
     let saved;
     let testConfig;
@@ -74,6 +74,7 @@ describe("AT publishing: the board's manifest", () => {
         AtProtoOAuth = require('../core/atproto/oauth_client.js');
         Publishing = require('../core/atproto/publishing.js');
         Manifest = require('../core/atproto/manifest.js');
+        Looks = require('../core/atproto/looks.js');
         Const = require('../core/atproto/const.js');
         saved = Object.assign({}, AtProtoOAuth);
     });
@@ -372,6 +373,56 @@ describe("AT publishing: the board's manifest", () => {
         );
         const served = await new Promise(resolve => Manifest.lookup(sha(door), resolve));
         assert.deepEqual(served.body, door);
+    });
+
+    it("lists a look's credit with each of its files, and refuses one with no text or a link not https", async () => {
+        const glb = n => {
+            const b = Buffer.alloc(12 + n);
+            b.write('glTF', 0, 'latin1');
+            b.writeUInt32LE(2, 4);
+            b.writeUInt32LE(12 + n, 8);
+            return b;
+        };
+        fs.writeFileSync(paths.join(root, 'door.glb'), glb(0));
+        fs.writeFileSync(paths.join(root, 'door-low.glb'), glb(4));
+        fs.writeFileSync(paths.join(root, 'figure.glb'), glb(8));
+        const credit = {
+            text: 'Cyberpunk Japanese Doors by angeliqueshelley',
+            url: 'https://skfb.ly/oRHUM',
+            licence: 'CC-BY-4.0',
+            licenceUrl: 'https://creativecommons.org/licenses/by/4.0/',
+        };
+        testConfig.atProto.publishing.looks = {
+            door: {
+                '3d': paths.join(root, 'door.glb'),
+                '3d-low': paths.join(root, 'door-low.glb'),
+                credit,
+            },
+            person: {
+                '3d': paths.join(root, 'figure.glb'),
+                credit: { licence: 'CC0-1.0' },
+            },
+            gate: { credit },
+        };
+        grant(Const.boardScope('nexus.cyberspace.dev'));
+        const files = await new Promise(resolve => Looks.lookFiles(testConfig, resolve));
+        assert.deepEqual(
+            files.files.map(f => [f.for, f.level, f.credit]),
+            [
+                ['slot:door', '3d', credit],
+                ['slot:door', '3d-low', credit],
+            ]
+        );
+        assert.deepEqual(
+            files.refused.map(r => r.entry),
+            ['person', 'gate'],
+            'a credit with no text; a credit and no file'
+        );
+        assert.deepEqual(
+            Manifest.buildManifest(files.files, testConfig).files.map(f => f.credit),
+            [credit, credit],
+            'in the manifest'
+        );
     });
 
     it("lists a look for each level it is made for, and how it was made (the hub's asset levels, step 1)", async () => {

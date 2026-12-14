@@ -237,6 +237,81 @@ describe("AT publishing: the board's rooms", () => {
         assert.equal(again.files.length, 2, 'listed while unchanged too');
     });
 
+    it('furnishes a room: each piece by hash where it stands, listed for the manifest, a bad one left out', async () => {
+        const model = put('shell.glb', glb());
+        const sofa = Buffer.concat([glb(), Buffer.alloc(4)]);
+        sofa.writeUInt32LE(16, 8);
+        const credit = { text: 'Futuristic Room by denis_cliofas', licence: 'CC-BY-4.0' };
+        testConfig.atProto.publishing.places = [
+            reading({
+                model,
+                furniture: [
+                    {
+                        name: 'sofa',
+                        model: put('sofa.glb', sofa),
+                        modelCredit: credit,
+                        at: [-4.04, 0.2],
+                        turn: 90,
+                    },
+                    {
+                        name: 'lamp',
+                        model: put('lamp.glb', Buffer.from('not a model')),
+                        at: [1, 1],
+                    },
+                    {
+                        name: 'shelf',
+                        model: put('shelf.glb', sofa),
+                        at: [2.5, -1],
+                        up: 1.2,
+                    },
+                ],
+            }),
+            hall({
+                name: 'twice',
+                furniture: [
+                    { name: 'a', model, at: [0, 0] },
+                    { name: 'a', model, at: [1, 1] },
+                ],
+            }),
+            hall({ name: 'nowhere', furniture: [{ name: 'a', model, at: 'here' }] }),
+            hall(),
+        ];
+        const result = await call(Places.publishPlaces);
+        const r = repo[PlaceType].reading;
+        assert.deepEqual(r.furniture, [
+            {
+                name: 'sofa',
+                model: { sha256: sha(sofa), size: 16, mediaType: 'model/gltf-binary' },
+                modelCredit: credit,
+                at: [-4.04, 0.2],
+                turn: 90,
+            },
+            {
+                name: 'shelf',
+                model: { sha256: sha(sofa), size: 16, mediaType: 'model/gltf-binary' },
+                at: [2.5, -1],
+                up: 1.2,
+            },
+        ]);
+        assert.ok(
+            result.files.some(f => f.sha256 === sha(sofa) && f.for.endsWith('/reading')),
+            'its furniture listed for the manifest'
+        );
+        assert.deepEqual(
+            result.refused.map(x => x.entry),
+            ['twice', 'nowhere', 'reading'],
+            'a name twice, or no place, refused; a bad model left out, the room published'
+        );
+        assert.match(result.refused[2].reason, /furniture "lamp"/);
+        //  in centimetres, under the final names
+        assert.deepEqual(
+            require('../core/atproto/shapes').placeToFinal({
+                furniture: [{ name: 'sofa', at: [-4.044, 0.2], up: 1.2, turn: 89.6 }],
+            }).furniture,
+            [{ name: 'sofa', at: [-404, 20], up: 120, turn: 90 }]
+        );
+    });
+
     it("names its maker's lighter model with its own credit, lists it, and leaves out a bad one", async () => {
         const model = put('shell.glb', glb());
         const light = Buffer.concat([glb(), Buffer.alloc(4)]);

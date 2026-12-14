@@ -28,6 +28,20 @@ exports.placeToFinal = record => {
             at: pairInCm(at),
         }));
     }
+    //  its furniture: where each stands, and how high, in centimetres
+    if (record.furniture) {
+        out.furniture = record.furniture.map(f =>
+            _.omitBy(
+                {
+                    ...f,
+                    at: pairInCm(f.at),
+                    up: undefined === f.up ? undefined : cm(f.up),
+                    turn: undefined === f.turn ? undefined : Math.round(f.turn),
+                },
+                _.isUndefined
+            )
+        );
+    }
     return out;
 };
 

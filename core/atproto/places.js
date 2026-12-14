@@ -39,6 +39,7 @@ exports.publishPlaces = publishPlaces;
 exports.MaxPlaces = 50;
 exports.MaxExits = 10;
 exports.MaxSpotsBytes = 2048;
+exports.MaxFurniture = 64;
 //  the largest room sound published: what hubs take by default
 exports.SoundMaxBytes = 4 * 1024 * 1024;
 exports.isOggAudio = isOggAudio;
@@ -327,6 +328,63 @@ function places(config) {
                 'its "reset" is { "every": 6, "empty": 15 }: put back as built every so many hours (1 to 720), and/or once empty so many minutes (1 to 1440)'
             );
         }
+        //  its furnishings: models standing where each says (the hub draws
+        //  them as they are), each named once
+        const furniture = [];
+        if (undefined !== e.furniture) {
+            if (
+                !Array.isArray(e.furniture) ||
+                e.furniture.length > exports.MaxFurniture
+            ) {
+                return refuse(
+                    label,
+                    `its "furniture" is a list of up to ${exports.MaxFurniture}: [ { "name": "sofa", "model": "/path/sofa.glb", "at": [ -4, 0.2 ], "turn": 90 } ]`
+                );
+            }
+            for (const f of e.furniture) {
+                const n = _.isPlainObject(f) ? text(f.name, 24) : undefined;
+                const what = n ? `its furniture "${n}"` : 'a piece of its furniture';
+                if (
+                    !n ||
+                    !/^[a-z0-9][a-z0-9 -]{0,23}$/.test(n) ||
+                    furniture.some(x => x.name === n) ||
+                    !text(f.model, 4096) ||
+                    !isPair(f.at) ||
+                    (undefined !== f.up &&
+                        !(_.isFinite(f.up) && f.up >= 0 && f.up <= MaxSide)) ||
+                    (undefined !== f.turn &&
+                        !(_.isFinite(f.turn) && Math.abs(f.turn) <= 360))
+                ) {
+                    return refuse(
+                        label,
+                        `${what} is { "name": "sofa", "model": "/path/sofa.glb", "at": [ across, deep ], "up": metres, "turn": degrees }: a name of its own in lower case, a path, where it stands from the room's middle in metres, and if given how high and how turned`
+                    );
+                }
+                let credit = undefined;
+                if (undefined !== f.modelCredit) {
+                    credit = creditOf(f.modelCredit);
+                    if (!credit) {
+                        return refuse(
+                            label,
+                            `${what}'s "modelCredit" is { "text": "Sofa by Ana", "url": "https://...", "licence": "CC-BY-4.0", "licenceUrl": "https://..." }: the text needed, the links https`
+                        );
+                    }
+                }
+                furniture.push(
+                    _.omitBy(
+                        {
+                            name: n,
+                            modelPath: text(f.model, 4096),
+                            credit,
+                            at: f.at,
+                            up: f.up || undefined,
+                            turn: f.turn || undefined,
+                        },
+                        _.isUndefined
+                    )
+                );
+            }
+        }
         let way = undefined;
         if (undefined !== e.door) {
             const doorName = _.isPlainObject(e.door) ? wayName(e.door.name) : undefined;
@@ -373,6 +431,7 @@ function places(config) {
             modelLowPath: text(e.modelLow, 4096),
             soundPath: text(e.sound, 4096),
             credits,
+            furniture: furniture.length ? furniture : undefined,
             //  a portal's menu stays on the board (portalMenu()), and isn't
             //  published
             portals: portals.length
@@ -473,9 +532,39 @@ const fileRef = f =>
 function roomFiles(p, config, cb) {
     const Assets = require('./assets');
     const out = { problems: [] };
+    //  its furniture's models, by name, read last; one with a problem left
+    //  out (furnitureProblems), the room published without it
+    const furnish = i => {
+        const list = p.furniture || [];
+        if (i >= list.length) {
+            return cb(out);
+        }
+        const f = list[i];
+        return Assets.readFile(
+            f.modelPath,
+            'model',
+            GlbMediaType,
+            Assets.modelMaxBytes(config),
+            (problem, file) => {
+                const reason = problem
+                    ? problem.missing
+                        ? `${problem.missing} isn't there`
+                        : problem.reason
+                    : Assets.glbProblem(file.body);
+                if (reason) {
+                    (out.furnitureProblems = out.furnitureProblems || []).push(
+                        `its furniture "${f.name}": ${reason}`
+                    );
+                } else {
+                    (out.furniture = out.furniture || {})[f.name] = file;
+                }
+                return furnish(i + 1);
+            }
+        );
+    };
     const sound = () => {
         if (!p.soundPath) {
-            return cb(out);
+            return furnish(0);
         }
         return Assets.readFile(
             p.soundPath,
@@ -494,7 +583,7 @@ function roomFiles(p, config, cb) {
                 } else {
                     out.sound = file;
                 }
-                return cb(out);
+                return furnish(0);
             },
             'the most hubs take for a sound'
         );
@@ -550,6 +639,28 @@ function roomFiles(p, config, cb) {
 }
 
 //  A room's record, with its own files (roomFiles()) when it has them
+//  A room's furniture for its record: those whose models were read, each by
+//  hash with its credit, where it stands and how turned (metres and
+//  degrees here; placeToFinal makes them centimetres); none: undefined
+function furnitureOf(p, files) {
+    const out = (p.furniture || [])
+        .filter(f => files.furniture && files.furniture[f.name])
+        .map(f =>
+            _.omitBy(
+                {
+                    name: f.name,
+                    model: fileRef(files.furniture[f.name]),
+                    modelCredit: f.credit,
+                    at: f.at,
+                    up: f.up,
+                    turn: f.turn,
+                },
+                _.isUndefined
+            )
+        );
+    return out.length ? out : undefined;
+}
+
 function buildPlace(p, config = Config(), now = new Date(), files = {}) {
     const prefix = nsidPrefix(config);
     const record = _.omitBy(
@@ -573,6 +684,8 @@ function buildPlace(p, config = Config(), now = new Date(), files = {}) {
                 files.model && files.modelLow ? _.get(p, 'credits.modelLow') : undefined,
             sound: fileRef(files.sound),
             soundCredit: files.sound ? _.get(p, 'credits.sound') : undefined,
+            //  its furniture whose models were read, each where it stands
+            furniture: furnitureOf(p, files),
             createdAt: now.toISOString(),
         },
         _.isUndefined
@@ -667,7 +780,33 @@ function publishPlaces(cb) {
                                 });
                             }
                         }
+                        //  each piece of its furniture the record names
+                        const named = new Set(
+                            (_.get(names, 'furniture') || []).map(x =>
+                                _.get(x, 'model.sha256')
+                            )
+                        );
+                        for (const f of Object.values(files.furniture || {})) {
+                            if (named.has(f.sha256)) {
+                                result.files.push({
+                                    sha256: f.sha256,
+                                    size: f.size,
+                                    kind: 'model',
+                                    mediaType: f.mediaType,
+                                    for: `at://${account.did}/${collection}/${p.name}`,
+                                    path: f.path,
+                                });
+                            }
+                        }
                     };
+                    if (files.furnitureProblems) {
+                        const reason = files.furnitureProblems.join('; ');
+                        Log.warn(
+                            { entry: p.name, reason },
+                            "atProto.publishing.places: a room's furniture cannot be published; the room is, without it"
+                        );
+                        result.refused.push({ entry: p.name, reason });
+                    }
                     if (files.lowProblems) {
                         const reason = files.lowProblems.join('; ');
                         Log.warn(

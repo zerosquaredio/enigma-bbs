@@ -24,6 +24,7 @@ const { manifestTypes, DefaultNsidPrefix } = require('./const');
 const _ = require('lodash');
 const crypto = require('crypto');
 const fs = require('fs');
+const paths = require('path');
 
 exports.MaxFiles = 500;
 exports.entriesOf = entriesOf;
@@ -31,14 +32,80 @@ exports.artEntries = artEntries;
 exports.buildManifest = buildManifest;
 exports.publishManifest = publishManifest;
 exports.lookup = lookup;
-exports.listed = () => [...served.values()];
-exports._reset = () => served.clear();
+exports.listed = () => {
+    loadServed();
+    return [...served.values()];
+};
+exports._reset = () => {
+    served.clear();
+    loaded = false;
+};
 
 const AnsiMediaType = 'text/x-ansi';
 
 //  The files the manifest lists now, by hash: { sha256, size, kind,
-//  mediaType, for, path }
+//  mediaType, for, path }. Kept on disk too (servedPath()), so that a board
+//  just started serves what it last listed at once, before it has
+//  published again: a hub that fetches in that moment isn't told 404
 const served = new Map();
+let loaded = false;
+
+//  (none where the board has no database folder: kept in memory only)
+function servedPath(config = Config()) {
+    const db = _.get(config, 'paths.db');
+    return _.isString(db) && db ? paths.join(db, 'atproto', 'served.json') : null;
+}
+
+//  What was last listed, read once, when nothing has been listed since
+//  this board started
+function loadServed() {
+    if (loaded) {
+        return;
+    }
+    loaded = true;
+    if (served.size) {
+        return;
+    }
+    const path = servedPath();
+    if (!path) {
+        return;
+    }
+    try {
+        const kept = JSON.parse(fs.readFileSync(path, 'utf8'));
+        for (const e of Array.isArray(kept) ? kept.slice(0, exports.MaxFiles) : []) {
+            if (
+                e &&
+                _.isString(e.sha256) &&
+                /^[0-9a-f]{64}$/.test(e.sha256) &&
+                _.isString(e.path)
+            ) {
+                served.set(
+                    e.sha256,
+                    _.pick(e, ['sha256', 'size', 'kind', 'mediaType', 'for', 'path'])
+                );
+            }
+        }
+    } catch (e) {
+        //  none kept yet
+    }
+}
+
+function saveServed() {
+    const path = servedPath();
+    if (!path) {
+        return;
+    }
+    try {
+        fs.mkdirSync(paths.dirname(path), { recursive: true });
+        const list = [...served.values()].map(e =>
+            _.pick(e, ['sha256', 'size', 'kind', 'mediaType', 'for', 'path'])
+        );
+        fs.writeFileSync(`${path}.tmp`, JSON.stringify(list));
+        fs.renameSync(`${path}.tmp`, path);
+    } catch (e) {
+        //  served from memory all the same
+    }
+}
 
 function nsidPrefix(config = Config()) {
     return _.get(config, 'atProto.publishing.nsidPrefix') || DefaultNsidPrefix;
@@ -170,11 +237,13 @@ function publishManifest(account, entries, cb) {
     return artEntries(account, config, art => {
         const all = [...art, ...entries];
         served.clear();
+        loaded = true;
         for (const e of all) {
             if (!served.has(e.sha256) && served.size < exports.MaxFiles) {
                 served.set(e.sha256, e);
             }
         }
+        saveServed();
         const record = buildManifest(all, config);
         const collection = record.$type;
         return AtProtoOAuth.boardRequest(
@@ -206,6 +275,7 @@ function publishManifest(account, entries, cb) {
 //  only served if it is still the one listed.
 //
 function lookup(sha256, cb) {
+    loadServed();
     const e = served.get(String(sha256).toLowerCase());
     if (!e || !e.path || 'splash' === e.for || 'emblem' === e.for) {
         return setImmediate(() => cb(null));

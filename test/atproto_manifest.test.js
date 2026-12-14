@@ -244,6 +244,30 @@ describe("AT publishing: the board's manifest", () => {
         assert.equal(Manifest.buildManifest(many, testConfig).files.length, 500);
     });
 
+    it('serves what it last listed straight after a restart, before publishing again', async () => {
+        testConfig.paths.db = paths.join(root, 'db');
+        write(paths.join(root, 'general'), 'SKULL.ANS', Skull);
+        testConfig.atProto.publishing.assets = ['SKULL'];
+        grant(Const.boardScope('nexus.cyberspace.dev'));
+        await call(Publishing.publishContent);
+        assert.ok(fs.existsSync(paths.join(root, 'db', 'atproto', 'served.json')));
+        //  the board started again: nothing in memory, nothing published yet
+        Manifest._reset();
+        const served = await new Promise(resolve => Manifest.lookup(sha(Skull), resolve));
+        assert.deepEqual(served && served.body, Skull);
+        assert.deepEqual(
+            Manifest.listed().map(e => e.sha256),
+            [sha(Skull)]
+        );
+        //  a kept list that names a file changed since serves nothing for it
+        Manifest._reset();
+        write(paths.join(root, 'general'), 'SKULL.ANS', Logo);
+        assert.equal(
+            await new Promise(resolve => Manifest.lookup(sha(Skull), resolve)),
+            null
+        );
+    });
+
     it('published with the art, written only when it changes, and its files served by hash', async () => {
         write(paths.join(root, 'general'), 'SKULL.ANS', Skull);
         testConfig.atProto.publishing.assets = ['SKULL'];

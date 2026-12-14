@@ -39,6 +39,9 @@ exports.MaxInputBytes = 1024;
 exports.MaxMobBytes = 4096;
 exports.MinInterval = 60;
 exports.MaxInterval = 24 * 60 * 60;
+exports.objectFiles = objectFiles;
+
+const GlbMediaType = 'model/gltf-binary';
 
 const RkeyRe = /^[A-Za-z0-9._~-]{1,64}$/;
 const DidRe = /^did:[a-z]+:[a-zA-Z0-9._:%-]{1,200}$/;
@@ -201,6 +204,27 @@ function objects(config, cb) {
             );
             return next(i + 1);
         }
+        //  its own model (a mob's look, the hub's build_avatars.md), a path
+        //  to a .glb read as it publishes, and its credit as its licence asks
+        if (undefined !== e.model && !text(e.model, 4096)) {
+            refuse(label, 'its "model" is a path to a binary glTF (.glb) file');
+            return next(i + 1);
+        }
+        let modelCredit = undefined;
+        if (undefined !== e.modelCredit) {
+            modelCredit = require('./places').creditOf(e.modelCredit);
+            if (!modelCredit) {
+                refuse(
+                    label,
+                    'its "modelCredit" is { "text": "Botdog by Ana", "url": "https://...", "licence": "CC-BY-3.0", "licenceUrl": "https://..." }: the text needed, the links https'
+                );
+                return next(i + 1);
+            }
+            if (undefined === e.model) {
+                refuse(label, 'it has a "modelCredit" but no "model"');
+                return next(i + 1);
+            }
+        }
         const keep = program => {
             seen.add(name);
             out.push({
@@ -213,6 +237,8 @@ function objects(config, cb) {
                 ...(undefined === mob ? {} : { mob }),
                 ...(undefined === who ? {} : { who }),
                 ...(undefined === run ? {} : { run }),
+                ...(undefined === e.model ? {} : { modelPath: text(e.model, 4096) }),
+                ...(undefined === modelCredit ? {} : { modelCredit }),
             });
             return next(i + 1);
         };
@@ -250,8 +276,38 @@ function objects(config, cb) {
     return next(0);
 }
 
-//  An object's record, for the board's account |did|
-function buildObject(o, did, config = Config(), now = new Date()) {
+//  An object's own model read and checked (as a room's: places.js
+//  roomFiles()): cb({ model, problems }), the file as assets.js reads it
+function objectFiles(o, config, cb) {
+    const out = { problems: [] };
+    if (!o.modelPath) {
+        return setImmediate(() => cb(out));
+    }
+    const Assets = require('./assets');
+    return Assets.readFile(
+        o.modelPath,
+        'model',
+        GlbMediaType,
+        Assets.modelMaxBytes(config),
+        (problem, file) => {
+            const reason = problem
+                ? problem.missing
+                    ? `its model ${problem.missing} isn't there`
+                    : problem.reason
+                : Assets.glbProblem(file.body);
+            if (reason) {
+                out.problems.push(reason);
+            } else {
+                out.model = file;
+            }
+            return cb(out);
+        }
+    );
+}
+
+//  An object's record, for the board's account |did|, with its own model
+//  (objectFiles()) when it has one
+function buildObject(o, did, config = Config(), now = new Date(), files = {}) {
     const prefix = nsidPrefix(config);
     const sha256 = o.program.sha256;
     const record = {
@@ -267,6 +323,16 @@ function buildObject(o, did, config = Config(), now = new Date()) {
         ...(o.mob ? { mob: o.mob } : {}),
         ...(o.who ? { who: o.who } : {}),
         ...(o.run ? { run: o.run } : {}),
+        ...(files.model
+            ? {
+                  model: {
+                      sha256: files.model.sha256,
+                      size: files.model.size,
+                      mediaType: files.model.mediaType,
+                  },
+                  ...(o.modelCredit ? { modelCredit: o.modelCredit } : {}),
+              }
+            : {}),
         createdAt: now.toISOString(),
     };
     return isFinal(prefix) ? objectToFinal(record) : record;
@@ -319,6 +385,8 @@ function publishObjects(cb) {
             kept: [],
             removed: [],
             refused: wanted.refused,
+            //  the objects' own models, for the manifest
+            files: [],
         };
         Assets.listAll(account.did, collection, (err, existing) => {
             if (err) {
@@ -328,26 +396,53 @@ function publishObjects(cb) {
             const listed = new Set(wanted.objects.map(o => o.name));
             series(
                 wanted.objects,
-                (o, next) => {
-                    const record = buildObject(o, account.did, config);
-                    const published = have.get(o.name);
-                    if (published && same(published, record)) {
-                        result.kept.push(o.name);
-                        return next(null);
-                    }
-                    return AtProtoOAuth.boardRequest(
-                        account.did,
-                        'POST',
-                        'com.atproto.repo.putRecord',
-                        { repo: account.did, collection, rkey: o.name, record },
-                        err => {
-                            if (!err) {
-                                (published ? result.changed : result.added).push(o.name);
-                            }
-                            return next(err);
+                (o, next) =>
+                    objectFiles(o, config, files => {
+                        if (files.problems.length) {
+                            const reason = files.problems.join('; ');
+                            Log.warn(
+                                { entry: o.name, reason },
+                                "atProto.publishing.objects: an object's own model cannot be published; the object is, without it"
+                            );
+                            result.refused.push({ entry: o.name, reason });
                         }
-                    );
-                },
+                        if (files.model) {
+                            result.files.push({
+                                sha256: files.model.sha256,
+                                size: files.model.size,
+                                kind: 'model',
+                                mediaType: files.model.mediaType,
+                                for: `at://${account.did}/${collection}/${o.name}`,
+                                path: files.model.path,
+                            });
+                        }
+                        const record = buildObject(
+                            o,
+                            account.did,
+                            config,
+                            new Date(),
+                            files
+                        );
+                        const published = have.get(o.name);
+                        if (published && same(published, record)) {
+                            result.kept.push(o.name);
+                            return next(null);
+                        }
+                        return AtProtoOAuth.boardRequest(
+                            account.did,
+                            'POST',
+                            'com.atproto.repo.putRecord',
+                            { repo: account.did, collection, rkey: o.name, record },
+                            err => {
+                                if (!err) {
+                                    (published ? result.changed : result.added).push(
+                                        o.name
+                                    );
+                                }
+                                return next(err);
+                            }
+                        );
+                    }),
                 err => {
                     if (err) {
                         return cb(err);

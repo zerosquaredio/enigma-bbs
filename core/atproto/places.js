@@ -32,6 +32,7 @@ const _ = require('lodash');
 exports.places = places;
 exports.buildPlace = buildPlace;
 exports.roomFiles = roomFiles;
+exports.creditOf = value => creditOf(value);
 exports.samePlace = (published, record) => same(published, record);
 exports.placeCollection = config => placeTypes(nsidPrefix(config)).place;
 exports.publishPlaces = publishPlaces;

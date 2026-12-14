@@ -1022,6 +1022,7 @@ function publishContent(cb) {
         //  art's, then the rooms' own, then the board's looks by slot); not
         //  when the art couldn't be read, so it never lists less than there is
         let roomFiles = [];
+        let objectFiles = [];
         const files = () => {
             if (err || !published || missing.includes(manifest)) {
                 return cb();
@@ -1029,7 +1030,12 @@ function publishContent(cb) {
             return require('./looks').lookFiles(Config(), looks =>
                 require('./manifest').publishManifest(
                     account,
-                    [...(published.files || []), ...roomFiles, ...looks.files],
+                    [
+                        ...(published.files || []),
+                        ...objectFiles,
+                        ...roomFiles,
+                        ...looks.files,
+                    ],
                     err => {
                         if (err) {
                             Log.warn(
@@ -1057,7 +1063,8 @@ function publishContent(cb) {
         if (missing.includes(object)) {
             return rooms();
         }
-        return require('./objects').publishObjects(err => {
+        return require('./objects').publishObjects((err, objects) => {
+            objectFiles = (objects && objects.files) || [];
             if (err) {
                 Log.warn(
                     { error: err.message },

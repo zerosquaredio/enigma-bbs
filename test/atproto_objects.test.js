@@ -756,6 +756,51 @@ describe("AT publishing: the board's programs and live objects", () => {
             assert.deepEqual(repo[ObjectType].berlin.value.look, { kind: 'badge' });
         });
 
+        it("names a mob's own model by hash with its credit, lists it for the manifest, and refuses a credit without a model", async () => {
+            //  the least a hub's check takes: a glTF 2 header giving its own length
+            const glb = Buffer.alloc(12);
+            glb.write('glTF', 0, 'latin1');
+            glb.writeUInt32LE(2, 4);
+            glb.writeUInt32LE(12, 8);
+            const model = write('botdog.glb', glb);
+            const credit = {
+                text: 'Botdog by Nikki Morin',
+                url: 'https://poly.pizza/m/1l7swaPrFcx',
+                licence: 'CC-BY-3.0',
+                licenceUrl: 'https://creativecommons.org/licenses/by/3.0/',
+            };
+            testConfig.atProto.publishing.objects = [
+                berlin({ name: 'dog', model, modelCredit: credit }),
+                berlin({ name: 'cat', modelCredit: credit }),
+                berlin({
+                    name: 'fox',
+                    model: write('bad.glb', Buffer.from('not a model')),
+                }),
+            ];
+            const result = await call(Objects.publishObjects);
+            const r = repo[ObjectType].dog.value;
+            assert.deepEqual(r.model, {
+                sha256: sha(glb),
+                size: 12,
+                mediaType: 'model/gltf-binary',
+            });
+            assert.deepEqual(r.modelCredit, credit);
+            assert.deepEqual(
+                result.files.map(f => [f.kind, f.sha256, f.for, f.path]),
+                [['model', sha(glb), `at://did:plc:board/${ObjectType}/dog`, model]]
+            );
+            assert.deepEqual(
+                result.refused.map(x => x.entry),
+                ['cat', 'fox'],
+                'a credit with no model refused; a bad model left out, the object kept'
+            );
+            assert.equal(repo[ObjectType].cat, undefined);
+            assert.equal(repo[ObjectType].fox.value.model, undefined);
+            const again = await call(Objects.publishObjects);
+            assert.ok(again.kept.includes('dog'));
+            assert.equal(again.files.length, 1, 'listed while unchanged too');
+        });
+
         it('publishes a mob as written, for the hub to check, and refuses one without its home or line', async () => {
             const mob = {
                 home: 'garden',

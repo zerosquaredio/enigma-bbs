@@ -198,21 +198,26 @@ function places(config) {
                 `its exit "${text(away.name, 40)}" leads to "${text(away.to, 40)}", which isn't another of the board's rooms`
             );
         }
-        for (const key of ['model', 'sound']) {
+        for (const key of ['model', 'modelLow', 'sound']) {
             if (undefined !== e[key] && !text(e[key], 4096)) {
                 return refuse(
                     label,
-                    'model' === key
-                        ? 'its "model" is a path to a binary glTF (.glb) file'
-                        : 'its "sound" is a path to an Ogg Vorbis or Opus (.ogg, .opus) file'
+                    'sound' === key
+                        ? 'its "sound" is a path to an Ogg Vorbis or Opus (.ogg, .opus) file'
+                        : `its "${key}" is a path to a binary glTF (.glb) file`
                 );
             }
+        }
+        //  its lighter model for 3D Low, made by its maker: only with a model
+        if (undefined !== e.modelLow && undefined === e.model) {
+            return refuse(label, 'it has a "modelLow" but no "model"');
         }
         //  credit for each, as its licence asks: { text, url, licence,
         //  licenceUrl }, the links https
         const credits = {};
         for (const [key, file] of [
             ['modelCredit', 'model'],
+            ['modelLowCredit', 'modelLow'],
             ['soundCredit', 'sound'],
         ]) {
             if (undefined === e[key]) {
@@ -365,6 +370,7 @@ function places(config) {
             reset: e.reset,
             //  paths on the board, read as it publishes (roomFiles())
             modelPath: text(e.model, 4096),
+            modelLowPath: text(e.modelLow, 4096),
             soundPath: text(e.sound, 4096),
             credits,
             //  a portal's menu stays on the board (portalMenu()), and isn't
@@ -512,9 +518,35 @@ function roomFiles(p, config, cb) {
             } else {
                 out.model = file;
             }
-            return sound();
+            return modelLow();
         }
     );
+    //  its lighter model, read as the model is; one with a problem left
+    //  out (lowProblems), the room published without it
+    function modelLow() {
+        if (!out.model || !p.modelLowPath) {
+            return sound();
+        }
+        return Assets.readFile(
+            p.modelLowPath,
+            'model',
+            GlbMediaType,
+            Assets.modelMaxBytes(config),
+            (problem, file) => {
+                const reason = problem
+                    ? problem.missing
+                        ? `its lighter model ${problem.missing} isn't there`
+                        : problem.reason
+                    : Assets.glbProblem(file.body);
+                if (reason) {
+                    out.lowProblems = [reason];
+                } else {
+                    out.modelLow = file;
+                }
+                return sound();
+            }
+        );
+    }
 }
 
 //  A room's record, with its own files (roomFiles()) when it has them
@@ -536,6 +568,9 @@ function buildPlace(p, config = Config(), now = new Date(), files = {}) {
             reset: p.reset,
             model: fileRef(files.model),
             modelCredit: files.model ? _.get(p, 'credits.model') : undefined,
+            modelLow: files.model ? fileRef(files.modelLow) : undefined,
+            modelLowCredit:
+                files.model && files.modelLow ? _.get(p, 'credits.modelLow') : undefined,
             sound: fileRef(files.sound),
             soundCredit: files.sound ? _.get(p, 'credits.sound') : undefined,
             createdAt: now.toISOString(),
@@ -615,9 +650,13 @@ function publishPlaces(cb) {
                     //  the files of the record as it stands, for the manifest:
                     //  those read now that it names
                     const listFiles = names => {
-                        for (const kind of ['model', 'sound']) {
-                            const f = files[kind];
-                            if (f && _.get(names, [kind, 'sha256']) === f.sha256) {
+                        for (const [key, kind] of [
+                            ['model', 'model'],
+                            ['modelLow', 'model'],
+                            ['sound', 'sound'],
+                        ]) {
+                            const f = files[key];
+                            if (f && _.get(names, [key, 'sha256']) === f.sha256) {
                                 result.files.push({
                                     sha256: f.sha256,
                                     size: f.size,
@@ -629,6 +668,14 @@ function publishPlaces(cb) {
                             }
                         }
                     };
+                    if (files.lowProblems) {
+                        const reason = files.lowProblems.join('; ');
+                        Log.warn(
+                            { entry: p.name, reason },
+                            "atProto.publishing.places: a room's lighter model cannot be published; the room is, without it"
+                        );
+                        result.refused.push({ entry: p.name, reason });
+                    }
                     if (files.problems.length) {
                         const reason = files.problems.join('; ');
                         Log.warn(

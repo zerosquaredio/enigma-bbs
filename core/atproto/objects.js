@@ -225,6 +225,33 @@ function objects(config, cb) {
                 return next(i + 1);
             }
         }
+        //  its lighter model for 3D Low, made by its maker, and its own
+        //  credit where it isn't the model's: only with a model
+        if (
+            undefined !== e.modelLow &&
+            (!text(e.modelLow, 4096) || undefined === e.model)
+        ) {
+            refuse(
+                label,
+                undefined === e.model
+                    ? 'it has a "modelLow" but no "model"'
+                    : 'its "modelLow" is a path to a binary glTF (.glb) file'
+            );
+            return next(i + 1);
+        }
+        let modelLowCredit = undefined;
+        if (undefined !== e.modelLowCredit) {
+            modelLowCredit = require('./places').creditOf(e.modelLowCredit);
+            if (!modelLowCredit || undefined === e.modelLow) {
+                refuse(
+                    label,
+                    modelLowCredit
+                        ? 'it has a "modelLowCredit" but no "modelLow"'
+                        : 'its "modelLowCredit" is { "text": "Botdog by Ana", "url": "https://...", "licence": "CC-BY-3.0", "licenceUrl": "https://..." }: the text needed, the links https'
+                );
+                return next(i + 1);
+            }
+        }
         const keep = program => {
             seen.add(name);
             out.push({
@@ -239,6 +266,10 @@ function objects(config, cb) {
                 ...(undefined === run ? {} : { run }),
                 ...(undefined === e.model ? {} : { modelPath: text(e.model, 4096) }),
                 ...(undefined === modelCredit ? {} : { modelCredit }),
+                ...(undefined === e.modelLow
+                    ? {}
+                    : { modelLowPath: text(e.modelLow, 4096) }),
+                ...(undefined === modelLowCredit ? {} : { modelLowCredit }),
             });
             return next(i + 1);
         };
@@ -276,33 +307,49 @@ function objects(config, cb) {
     return next(0);
 }
 
-//  An object's own model read and checked (as a room's: places.js
-//  roomFiles()): cb({ model, problems }), the file as assets.js reads it
+//  An object's own model, and its lighter one, read and checked (as a
+//  room's: places.js roomFiles()): cb({ model, modelLow, problems,
+//  lowProblems }), each file as assets.js reads it; a lighter model with a
+//  problem left out, the object published with its model all the same
 function objectFiles(o, config, cb) {
     const out = { problems: [] };
     if (!o.modelPath) {
         return setImmediate(() => cb(out));
     }
     const Assets = require('./assets');
-    return Assets.readFile(
-        o.modelPath,
-        'model',
-        GlbMediaType,
-        Assets.modelMaxBytes(config),
-        (problem, file) => {
-            const reason = problem
-                ? problem.missing
-                    ? `its model ${problem.missing} isn't there`
-                    : problem.reason
-                : Assets.glbProblem(file.body);
-            if (reason) {
-                out.problems.push(reason);
-            } else {
-                out.model = file;
+    const read = (path, what, done) =>
+        Assets.readFile(
+            path,
+            'model',
+            GlbMediaType,
+            Assets.modelMaxBytes(config),
+            (problem, file) => {
+                const reason = problem
+                    ? problem.missing
+                        ? `its ${what} ${problem.missing} isn't there`
+                        : problem.reason
+                    : Assets.glbProblem(file.body);
+                return done(reason, file);
             }
+        );
+    return read(o.modelPath, 'model', (reason, file) => {
+        if (reason) {
+            out.problems.push(reason);
             return cb(out);
         }
-    );
+        out.model = file;
+        if (!o.modelLowPath) {
+            return cb(out);
+        }
+        return read(o.modelLowPath, 'lighter model', (lowReason, low) => {
+            if (lowReason) {
+                out.lowProblems = [lowReason];
+            } else {
+                out.modelLow = low;
+            }
+            return cb(out);
+        });
+    });
 }
 
 //  An object's record, for the board's account |did|, with its own model
@@ -331,6 +378,18 @@ function buildObject(o, did, config = Config(), now = new Date(), files = {}) {
                       mediaType: files.model.mediaType,
                   },
                   ...(o.modelCredit ? { modelCredit: o.modelCredit } : {}),
+                  ...(files.modelLow
+                      ? {
+                            modelLow: {
+                                sha256: files.modelLow.sha256,
+                                size: files.modelLow.size,
+                                mediaType: files.modelLow.mediaType,
+                            },
+                            ...(o.modelLowCredit
+                                ? { modelLowCredit: o.modelLowCredit }
+                                : {}),
+                        }
+                      : {}),
               }
             : {}),
         createdAt: now.toISOString(),
@@ -406,15 +465,25 @@ function publishObjects(cb) {
                             );
                             result.refused.push({ entry: o.name, reason });
                         }
-                        if (files.model) {
-                            result.files.push({
-                                sha256: files.model.sha256,
-                                size: files.model.size,
-                                kind: 'model',
-                                mediaType: files.model.mediaType,
-                                for: `at://${account.did}/${collection}/${o.name}`,
-                                path: files.model.path,
-                            });
+                        if (files.lowProblems) {
+                            const reason = files.lowProblems.join('; ');
+                            Log.warn(
+                                { entry: o.name, reason },
+                                "atProto.publishing.objects: an object's lighter model cannot be published; the object is, without it"
+                            );
+                            result.refused.push({ entry: o.name, reason });
+                        }
+                        for (const f of [files.model, files.modelLow]) {
+                            if (f) {
+                                result.files.push({
+                                    sha256: f.sha256,
+                                    size: f.size,
+                                    kind: 'model',
+                                    mediaType: f.mediaType,
+                                    for: `at://${account.did}/${collection}/${o.name}`,
+                                    path: f.path,
+                                });
+                            }
                         }
                         const record = buildObject(
                             o,

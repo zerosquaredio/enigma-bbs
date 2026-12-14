@@ -237,6 +237,48 @@ describe("AT publishing: the board's rooms", () => {
         assert.equal(again.files.length, 2, 'listed while unchanged too');
     });
 
+    it("names its maker's lighter model with its own credit, lists it, and leaves out a bad one", async () => {
+        const model = put('shell.glb', glb());
+        const light = Buffer.concat([glb(), Buffer.alloc(4)]);
+        light.writeUInt32LE(16, 8);
+        const modelLow = put('shell-low.glb', light);
+        const lowCredit = { text: 'Low hall by Ben', licence: 'CC0-1.0' };
+        testConfig.atProto.publishing.places = [
+            reading({ model, modelLow, modelLowCredit: lowCredit }),
+            hall({ modelLow }),
+            hall({
+                name: 'b',
+                model,
+                modelLow: put('bad-low.glb', Buffer.from('not a model')),
+            }),
+        ];
+        const result = await call(Places.publishPlaces);
+        const r = repo[PlaceType].reading;
+        assert.deepEqual(r.modelLow, {
+            sha256: sha(light),
+            size: 16,
+            mediaType: 'model/gltf-binary',
+        });
+        assert.deepEqual(r.modelLowCredit, lowCredit);
+        assert.deepEqual(
+            result.files
+                .filter(f => f.for.endsWith('/reading'))
+                .map(f => [f.kind, f.sha256]),
+            [
+                ['model', sha(glb())],
+                ['model', sha(light)],
+            ]
+        );
+        assert.deepEqual(
+            result.refused.map(x => x.entry),
+            ['hall', 'b'],
+            'no model refused; a bad lighter model left out'
+        );
+        assert.match(result.refused[0].reason, /"modelLow" but no "model"/);
+        assert.ok(repo[PlaceType].b.model, 'the room published with its model');
+        assert.equal(repo[PlaceType].b.modelLow, undefined);
+    });
+
     it('publishes a new room without a file that fails, and leaves a published one as it was', async () => {
         const sound = put('drips.ogg', ogg());
         testConfig.atProto.publishing.places = [

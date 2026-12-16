@@ -39,6 +39,10 @@ exports.ChatPeoplePath = Protocols.Xrpc.listChatPeople;
 exports.MutePath = Protocols.Xrpc.mute;
 exports.MutesPath = Protocols.Xrpc.listMutes;
 exports.ReportPath = Protocols.Xrpc.report;
+exports.VoicePath = Protocols.Xrpc.setVoice;
+//  a line someone said aloud, written down (the hub's build_voice.md §2b):
+//  an action beginning so
+exports.SpokenLine = /^says aloud, "/;
 exports.LiveVersion = 1;
 //  closed by the hub because access ended: don't just reconnect
 exports.AccessEnded = 4403;
@@ -990,6 +994,10 @@ class HubChat extends EventEmitter {
         //  muted (by DID): their messages aren't shown
         this.here = [];
         this.muted = new Set();
+        //  what the member gets of others' voices, where the hub has voice:
+        //  text, audio or both (null: no voice). Lines said aloud are left
+        //  out for audio, the sound alone (heard on the hub's listening page)
+        this.hear = null;
         //  messages waiting for their sender's name, in order
         this.queue = [];
         this.lookup = null;
@@ -1254,6 +1262,9 @@ class HubChat extends EventEmitter {
         if (did && this.muted.has(did)) {
             return;
         }
+        if (extra.action && 'audio' === this.hear && exports.SpokenLine.test(text)) {
+            return;
+        }
         this.queue.push({
             did,
             text: clean(text, 1000),
@@ -1341,6 +1352,9 @@ class HubChat extends EventEmitter {
                     const labels = (body && body.labels) || {};
                     for (const did of Object.keys(labels)) {
                         this.labels.set(did, clean(labels[did], 80));
+                    }
+                    if (body && 'string' === typeof body.hear) {
+                        this.hear = body.hear;
                     }
                     if (body && Array.isArray(body.muted)) {
                         this.muted = new Set(

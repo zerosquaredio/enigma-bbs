@@ -9,7 +9,9 @@
 //  /.well-known/cyberspace.
 //
 exports.Header = 'Cyberspace-Protocol';
-exports.Board = 'board=1.0';
+//  board 1.1: what a member gets of others' voices (listChatPeople's hear,
+//  setVoice)
+exports.Board = 'board=1.1';
 exports.Space = 'space=1.0';
 //  1.1: a manifest's files say their level and how they were made
 exports.Leaf = 'leaf=1.1';
@@ -23,6 +25,7 @@ exports.Xrpc = {
     listMutes: '/xrpc/nexus.cyberspace.board.listMutes',
     mute: '/xrpc/nexus.cyberspace.board.mute',
     report: '/xrpc/nexus.cyberspace.board.report',
+    setVoice: '/xrpc/nexus.cyberspace.board.setVoice',
     //  served by the board: a file it offers, by its hash
     getFile: '/xrpc/nexus.cyberspace.leaf.getFile',
 };

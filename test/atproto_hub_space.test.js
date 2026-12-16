@@ -972,6 +972,68 @@ describe('The hub space door', () => {
             chat.stop();
         });
 
+        it('leaves out lines said aloud for a member who chose voices as sound only', async () => {
+            HubSpace._setFetch(async url => {
+                if (String(url).includes('/xrpc/nexus.cyberspace.board.getChatTicket')) {
+                    return new Response(
+                        JSON.stringify({
+                            token: 'tok',
+                            did: Alice,
+                            nick: 'alice-1234',
+                            label: '@alice.example',
+                            room: '#space',
+                            path: '/api/bbs/chat',
+                        }),
+                        { status: 200 }
+                    );
+                }
+                return new Response(
+                    JSON.stringify({
+                        here: [{ did: Alice, label: '@alice.example' }],
+                        labels: { [Bob]: '@bob.example' },
+                        muted: [],
+                        hear: 'audio',
+                    }),
+                    { status: 200 }
+                );
+            });
+            let peer;
+            onConnection = ws => {
+                peer = ws;
+                ws.on('message', data => {
+                    for (const line of String(data).split('\r\n').filter(Boolean)) {
+                        if (line.startsWith('CAP REQ')) {
+                            ws.send(':freeq CAP * ACK :sasl\r\n');
+                        } else if ('AUTHENTICATE ATPROTO-CHALLENGE' === line) {
+                            ws.send('AUTHENTICATE challenge\r\n');
+                        } else if (line.startsWith('AUTHENTICATE ')) {
+                            ws.send(':freeq 903 alice-1234 :ok\r\n');
+                        } else if ('CAP END' === line) {
+                            ws.send(':freeq 001 alice-1234 :welcome\r\n');
+                        } else if (line.startsWith('JOIN')) {
+                            ws.send(':alice-1234!u@h JOIN #space\r\n');
+                        }
+                    }
+                });
+            };
+            const chat = new HubSpace.HubChat(settings(), query());
+            const messages = [];
+            chat.on('message', m => messages.push(m.text));
+            chat.start();
+            await until(() => 'audio' === chat.hear, 'what Alice hears');
+            peer.send(
+                `@account=${Bob} :b!u@h PRIVMSG #space :\x01ACTION says aloud, "over here"\x01\r\n`
+            );
+            peer.send(`@account=${Bob} :b!u@h PRIVMSG #space :\x01ACTION waves\x01\r\n`);
+            peer.send(
+                `@account=${Bob} :b!u@h PRIVMSG #space :says aloud, "typed, not said"\r\n`
+            );
+            await until(() => messages.length >= 2, 'the others');
+            await wait(50);
+            assert.deepEqual(messages, ['waves', 'says aloud, "typed, not said"']);
+            chat.stop();
+        });
+
         it('mutes and reports for the member, with the board token', async () => {
             const asked = [];
             HubSpace._setFetch(async (url, options) => {

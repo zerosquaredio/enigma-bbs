@@ -29,7 +29,9 @@ exports.moduleInfo = {
 //
 //  Commands, typed where you talk: /mute and /unmute someone (for yourself
 //  only, as on the hub's page), /mutes, /report someone to the hub's admin,
-//  and /help.
+//  and /help. Voice (the hub's build_voice.md step 3): /voice text|audio|both,
+//  what you get of others' voices; /listen, the hub's page that plays them
+//  in a browser beside the terminal.
 //
 //  Places (hub H23, F24): the hub's world as a MUD. What you say is heard in
 //  the place you stand in; /look, /go (or an exit's name, as /north),
@@ -249,6 +251,10 @@ exports.getModule = class HubSpaceModule extends MenuModule {
                 return this.chat
                     ? this.chat.channel(rest, '/join' === word)
                     : this.addLine('|08You can only watch from here.');
+            case '/voice':
+                return this.voice(rest.toLowerCase());
+            case '/listen':
+                return this.listen();
             case '/help':
                 return this.help();
         }
@@ -284,6 +290,8 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             '|07/unmute |08name      show them again',
             '|07/mutes             |08who you muted',
             "|07/report |08name what  tell the hub's admin, with what was just said",
+            "|07/voice |08text|audio|both  others' voices as lines, as sound, or both",
+            "|07/listen            |08the hub's page that plays voices, for a browser",
         ].forEach(line => this.addLine(line));
         //  the hub's own commands, as it explains them
         const hub = (this.live && this.live.commands) || [];
@@ -709,6 +717,50 @@ exports.getModule = class HubSpaceModule extends MenuModule {
                 }
             );
         });
+    }
+
+    //  ── Voice (the hub's build_voice.md step 3) ──
+
+    //  What the member gets of others' voices: their words as lines here
+    //  (text), the sound alone on the listening page (audio), or both
+    voice(choice) {
+        const Hearing = {
+            text: 'as lines here only',
+            audio: 'as sound only, on the listening page (/listen)',
+            both: 'as lines here, and as sound on the listening page (/listen)',
+        };
+        const now = this.chat && this.chat.hear;
+        if (!choice) {
+            return this.addLine(
+                now
+                    ? `|08You get voices ${Hearing[now] || Hearing.both}. |07/voice text|08, |07audio|08 or |07both|08 changes it.`
+                    : '|08This hub has no voice, or you can only watch from here.'
+            );
+        }
+        if (!Hearing[choice]) {
+            return this.addLine(
+                '|08Type |07/voice text|08, |07/voice audio|08 or |07/voice both|08.'
+            );
+        }
+        this.call('POST', HubSpace.VoicePath, { hear: choice }, body => {
+            const hear = Hearing[body.hear] ? body.hear : choice;
+            if (this.chat) {
+                this.chat.hear = hear;
+            }
+            this.addLine(`|08You get voices ${Hearing[hear]}.`);
+        });
+    }
+
+    //  Where to hear them: the hub's listening page, in a browser signed in
+    //  as the member (a terminal plays no live sound)
+    listen() {
+        const { settings } = this.found || {};
+        if (!settings) {
+            return this.addLine('|08This board is not connected to a hub.');
+        }
+        this.addLine(
+            `|08Open |07${HubSpace.pipeSafe(settings.origin, 200)}/listen|08 in a browser, signed in at the hub as you: it plays the voices of the place you stand in, follows you as you move, and lets you talk.`
+        );
     }
 
     listMutes() {

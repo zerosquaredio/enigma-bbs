@@ -1177,4 +1177,25 @@ describe('The hub space door', () => {
         );
         assert.deepEqual(HubSpace.parseIrc('PING :x').params, ['x']);
     });
+
+    it("says a place's own sound, as its owners set it", () => {
+        assert.equal(HubSpace.soundText(undefined), null);
+        assert.equal(
+            HubSpace.soundText({ volume: 100, off: true, by: '@ana.test', until: null }),
+            'Voices are off here: text only for now (set by @ana.test).'
+        );
+        assert.equal(
+            HubSpace.soundText({
+                volume: 30,
+                off: false,
+                by: '@ana.test',
+                until: '2026-12-16T14:00:00.000Z',
+            }),
+            'Voices are lowered here to 30% until 14:00 UTC (set by @ana.test).'
+        );
+        assert.equal(
+            HubSpace.soundText({ volume: 'x', off: false, by: '', until: 'soon' }),
+            'Voices are lowered here to 0% (set by its owners).'
+        );
+    });
 });

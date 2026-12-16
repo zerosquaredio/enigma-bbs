@@ -463,6 +463,11 @@ exports.getModule = class HubSpaceModule extends MenuModule {
         if (zone.description) {
             this.addLine(`|07${safe(zone.description, 1000)}`);
         }
+        //  voices lowered or off here, by its owners: told on arriving and looking
+        const sound = HubSpace.soundText(zone.sound);
+        if (sound) {
+            this.addLine(`|14${safe(sound, 200)}`);
+        }
         const exits = (zone.exits || []).map(x => {
             const to = model.state.entities.get(x.to);
             return `|07${safe(x.name, 24)}|08${to ? ` (${safe(to.title, 40)})` : ''}`;

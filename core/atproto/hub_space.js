@@ -57,6 +57,7 @@ exports.gridText = gridText;
 exports.movesText = movesText;
 exports.clocksText = clocksText;
 exports.describeObject = describeObject;
+exports.soundText = soundText;
 exports.parseIrc = parseIrc;
 exports.hubCall = hubCall;
 exports.findPerson = findPerson;
@@ -658,6 +659,25 @@ function boardTypeWords(t, v) {
                         : clean(String(x), 200);
             return `${label} ${said}`;
         });
+}
+
+//  A place's own sound in words (the hub's voice plan §2f, space 1.23):
+//  its owners lowered everyone's voices there, or turned them off so
+//  everyone uses text. Null where it's as it is
+function soundText(sound) {
+    if (!sound || 'object' !== typeof sound) {
+        return null;
+    }
+    const by = String(sound.by || 'its owners').slice(0, 60);
+    const until =
+        'string' === typeof sound.until && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(sound.until)
+            ? ` until ${sound.until.slice(11, 16)} UTC`
+            : '';
+    if (sound.off) {
+        return `Voices are off here: text only for now${until} (set by ${by}).`;
+    }
+    const volume = Math.max(0, Math.min(100, Math.round(Number(sound.volume) || 0)));
+    return `Voices are lowered here to ${volume}%${until} (set by ${by}).`;
 }
 
 //  A live object's values in words: each of its types, the first first

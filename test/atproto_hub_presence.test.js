@@ -1,5 +1,6 @@
 'use strict';
 
+const _ = require('lodash');
 const { strict: assert } = require('assert');
 
 const configModule = require('../core/config.js');
@@ -25,7 +26,7 @@ const call = (fn, ...args) =>
     );
 
 //  a user as the report reads it
-function fakeUser(userId, username, props = {}) {
+function fakeUser(userId, username, props = {}, groups = []) {
     const properties = Object.assign(
         {
             [UserProps.AccountStatus]: '2',
@@ -39,6 +40,8 @@ function fakeUser(userId, username, props = {}) {
         username,
         properties,
         getProperty: name => properties[name],
+        isSysOp: () => false,
+        isGroupMember: g => groups.includes(g),
         persistProperty: (name, value, cb) => {
             properties[name] = value;
             setImmediate(cb, null);
@@ -149,6 +152,26 @@ describe('Presence reports to the hub', () => {
             });
         });
 
+        it("marks its sysops with an AT account, for the say over its rooms (the hub's build_voice.md §2f part 6)", async () => {
+            users = {
+                1: fakeUser(1, 'alice', { [UserProps.AtProtoDid]: 'did:plc:alice' }, [
+                    'users',
+                    'sysops',
+                ]),
+                2: fakeUser(2, 'bob', {}, ['sysops']),
+            };
+            online = [];
+            _.set(testConfig, 'atProto.hub.presence.includeLocalUsers', true);
+            const report = await call(HubPresence.buildReport, settings());
+            assert.equal(report.members.find(m => 'did:plc:alice' === m.did).sysop, true);
+            assert.equal(
+                report.members.find(m => 'bob' === m.user).sysop,
+                undefined,
+                'not without an AT account'
+            );
+            _.unset(testConfig, 'atProto.hub.presence.includeLocalUsers');
+        });
+
         it('says the board takes sign-on from the hub, when the sysop turned it on', async () => {
             assert.equal(
                 (await call(HubPresence.buildReport, settings())).signOn,
@@ -232,7 +255,7 @@ describe('Presence reports to the hub', () => {
             assert.equal(sent[0].init.method, 'POST');
             assert.equal(sent[0].init.headers.Authorization, 'Bearer hub_secret');
             //  the board protocol's version it speaks
-            assert.equal(sent[0].init.headers['Cyberspace-Protocol'], 'board=1.1');
+            assert.equal(sent[0].init.headers['Cyberspace-Protocol'], 'board=1.2');
             assert.equal(sent[0].init.redirect, 'error');
             assert.deepEqual(JSON.parse(sent[0].init.body), {
                 bbs: 'coolbbs',

@@ -10,8 +10,10 @@
 //
 exports.Header = 'Cyberspace-Protocol';
 //  board 1.1: what a member gets of others' voices (listChatPeople's hear,
-//  setVoice)
-exports.Board = 'board=1.1';
+//  setVoice); 1.2: a room's sound from the door (setRoomSound), and a
+//  member's sysop in the presence report (the hub's build_voice.md §2f
+//  part 6)
+exports.Board = 'board=1.2';
 exports.Space = 'space=1.0';
 //  1.1: a manifest's files say their level and how they were made
 exports.Leaf = 'leaf=1.1';
@@ -26,6 +28,7 @@ exports.Xrpc = {
     mute: '/xrpc/nexus.cyberspace.board.mute',
     report: '/xrpc/nexus.cyberspace.board.report',
     setVoice: '/xrpc/nexus.cyberspace.board.setVoice',
+    setRoomSound: '/xrpc/nexus.cyberspace.board.setRoomSound',
     //  served by the board: a file it offers, by its hash
     getFile: '/xrpc/nexus.cyberspace.leaf.getFile',
 };

@@ -253,6 +253,8 @@ exports.getModule = class HubSpaceModule extends MenuModule {
                     : this.addLine('|08You can only watch from here.');
             case '/voice':
                 return this.voice(rest.toLowerCase());
+            case '/roomsound':
+                return this.roomSound(rest.toLowerCase());
             case '/listen':
                 return this.listen();
             case '/help':
@@ -292,6 +294,7 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             "|07/report |08name what  tell the hub's admin, with what was just said",
             "|07/voice |08text|audio|both  others' voices as lines, as sound, or both",
             "|07/listen            |08the hub's page that plays voices, for a browser",
+            '|07/roomsound |08off|on|30 [1h]  voices here off, on, or lowered, where you have the say',
         ].forEach(line => this.addLine(line));
         //  the hub's own commands, as it explains them
         const hub = (this.live && this.live.commands) || [];
@@ -754,6 +757,46 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             }
             this.addLine(`|08You get voices ${Hearing[hear]}.`);
         });
+    }
+
+    //  A room's own sound (the hub's build_voice.md §2f part 6), where the
+    //  member has the say: /roomsound off, on, or 30 (%), with a time (1h,
+    //  2h, 1d); alone, what it is now
+    roomSound(arg) {
+        const words = String(arg || '')
+            .split(/\s+/)
+            .filter(Boolean);
+        if (!words.length) {
+            const zone = this.live && this.live.model.myZone();
+            const now = zone && HubSpace.soundText(zone.sound);
+            return this.addLine(
+                now
+                    ? `|08${HubSpace.pipeSafe(now, 200)}`
+                    : '|08Voices here are as they are. |07/roomsound off|08, |07/roomsound 30|08 or |07/roomsound on|08 changes it, where you have the say.'
+            );
+        }
+        const what = words[0].replace(/%$/, '');
+        const lasting = words[1] || 'forever';
+        if (!['1h', '2h', '1d', 'forever'].includes(lasting)) {
+            return this.addLine(
+                '|08For how long: |071h|08, |072h|08, |071d|08, or leave it out.'
+            );
+        }
+        const body = { for: lasting };
+        if ('off' === what) {
+            body.off = true;
+        } else if ('on' === what) {
+            body.volume = 100;
+        } else if (/^\d{1,3}$/.test(what) && Number(what) <= 100) {
+            body.volume = Number(what);
+        } else {
+            return this.addLine(
+                '|08Type |07/roomsound off|08, |07/roomsound on|08 or |07/roomsound 30|08 (a percentage), then a time if you like: |071h|08, |072h|08, |071d|08.'
+            );
+        }
+        this.call('POST', HubSpace.RoomSoundPath, body, reply =>
+            this.addLine(`|08${HubSpace.pipeSafe(String(reply.said || 'Done.'), 200)}`)
+        );
     }
 
     //  Where to hear them: the hub's listening page, in a browser signed in

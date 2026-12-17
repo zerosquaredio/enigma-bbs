@@ -208,11 +208,15 @@ function memberEntry(user, online, settings) {
         return null;
     }
     const created = Date.parse(user.getProperty(UserProps.AccountCreated));
-    return Object.assign(did ? { did } : { user: user.username }, {
-        name: user.username,
-        memberSince: new Date(Number.isNaN(created) ? 0 : created).toISOString(),
-        online: online.has(user.userId),
-    });
+    return Object.assign(
+        did ? { did } : { user: user.username },
+        {
+            name: user.username,
+            memberSince: new Date(Number.isNaN(created) ? 0 : created).toISOString(),
+            online: online.has(user.userId),
+        },
+        did && (user.isSysOp() || user.isGroupMember('sysops')) ? { sysop: true } : {}
+    );
 }
 
 function sendReport(settings, report, cb) {

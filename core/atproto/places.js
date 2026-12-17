@@ -295,6 +295,15 @@ function places(config) {
                 'its "enter" is who may go in: up to 10 sets of people, [ "board:coolbbs", "did:plc:..." ]'
             );
         }
+        //  who else has the say over it (the hub's build_voice.md §2f part
+        //  6): its sound, someone's sound off there, sending out
+        const rights = undefined === e.rights ? undefined : setsOf(e.rights);
+        if (null === rights) {
+            return refuse(
+                label,
+                'its "rights" is who else has the say over it: up to 10 sets of people, [ "did:plc:...", "group:helpers" ]'
+            );
+        }
         //  ways into the board's text worlds (the hub's build_places.md §5,
         //  stage 3): going through one opens the board's terminal
         const portals = undefined === e.portals ? [] : e.portals;
@@ -473,6 +482,7 @@ function places(config) {
             exits: exits.map(x => ({ name: wayName(x.name), to: x.to.trim() })),
             door: way,
             enter,
+            rights,
             items: e.items,
             mobs: e.mobs
                 ? _.omitBy(
@@ -735,6 +745,7 @@ function buildPlace(p, config = Config(), now = new Date(), files = {}) {
             exits: p.exits,
             door: p.door,
             enter: p.enter,
+            rights: p.rights,
             portals: p.portals,
             items: p.items,
             mobs: p.mobs,

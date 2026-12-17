@@ -223,8 +223,8 @@ describe("AT publishing: the board's manifest", () => {
         );
         assert.equal(record.$type, ManifestType);
         assert.deepEqual(record.protocols, [
-            { name: 'board', version: '1.1' },
-            { name: 'leaf', version: '1.1' },
+            { name: 'board', version: '1.3' },
+            { name: 'leaf', version: '1.2' },
         ]);
         assert.deepEqual(record.files, [
             {
@@ -299,6 +299,38 @@ describe("AT publishing: the board's manifest", () => {
             await new Promise(resolve => Manifest.lookup(sha(Skull), resolve)),
             null
         );
+    });
+
+    it("lists the board's gallery first, its includes in its folder with their paths, and serves them", async () => {
+        write(paths.join(root, 'general'), 'SKULL.ANS', Skull);
+        const models = paths.join(root, 'models');
+        const top = Buffer.from(
+            '{\n  format: 1\n  title: Our models\n  items: [\n    { include: "rooms/gallery.hjson" }\n    { include: "../outside.hjson" }\n    { include: "gone.hjson" }\n    { model: "m.glb" }\n  ]\n}\n'
+        );
+        const rooms = Buffer.from('{\n  format: 1\n  items: [{ model: "r.glb" }]\n}\n');
+        write(models, 'gallery.hjson', top);
+        write(paths.join(models, 'rooms'), 'gallery.hjson', rooms);
+        write(root, 'outside.hjson', Buffer.from('{ format: 1, items: [] }'));
+        testConfig.atProto.publishing.assets = ['SKULL'];
+        testConfig.atProto.publishing.gallery = paths.join(models, 'gallery.hjson');
+        grant(Const.boardScope('nexus.cyberspace.dev'));
+        await call(Publishing.publishContent);
+        assert.deepEqual(
+            repo[ManifestType].self.files.map(f => [f.kind, f.sha256, f.for, f.path]),
+            [
+                ['gallery', sha(top), 'gallery', 'gallery.hjson'],
+                ['gallery', sha(rooms), 'gallery', 'rooms/gallery.hjson'],
+                [
+                    'ansi',
+                    sha(Skull),
+                    `at://did:plc:board/${Item}/${sha(Skull)}`,
+                    undefined,
+                ],
+            ]
+        );
+        const served = await new Promise(resolve => Manifest.lookup(sha(rooms), resolve));
+        assert.deepEqual(served.body, rooms);
+        assert.equal(served.mediaType, 'text/plain; charset=utf-8');
     });
 
     it("lists a room's own sound after the art, for its room, and serves it", async () => {
@@ -544,7 +576,7 @@ describe("AT publishing: the board's manifest", () => {
         const found = await get(url(sha(Skull)));
         assert.equal(found.statusCode, 200);
         assert.equal(found.headers['Content-Type'], 'text/x-ansi');
-        assert.equal(found.headers['Cyberspace-Protocol'], 'leaf=1.1');
+        assert.equal(found.headers['Cyberspace-Protocol'], 'leaf=1.2');
         assert.deepEqual(found.body, Skull);
         assert.equal((await get(url(sha(Logo)))).statusCode, 404);
     });

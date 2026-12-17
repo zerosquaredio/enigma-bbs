@@ -25,6 +25,7 @@ const _ = require('lodash');
 const crypto = require('crypto');
 const fs = require('fs');
 const paths = require('path');
+const Hjson = require('hjson');
 
 exports.MaxFiles = 500;
 exports.entriesOf = entriesOf;
@@ -186,6 +187,100 @@ function artEntries(account, config, cb) {
     });
 }
 
+//
+//  The board's gallery (the hub's build_galleries.md, leaf 1.2): the file
+//  atProto.publishing.gallery names (a path, absolute or from the board's
+//  directory, as a model's is) and the gallery files it includes, each in
+//  the gallery's own folder, read now. Calls back with the entries for
+//  them (kind "gallery", each with its path from that folder), and the
+//  folder, so the models in it can say their paths too; none where there
+//  is no gallery. A file that can't be read is left out; the hub reads
+//  what's there.
+//
+exports.MaxGalleryFiles = 64;
+exports.MaxGalleryBytes = 256 * 1024;
+const MaxGalleryDepth = 6;
+
+function galleryEntries(config, cb) {
+    const named = _.get(config, 'atProto.publishing.gallery');
+    if (!_.isString(named) || !named) {
+        return setImmediate(() => cb([], null));
+    }
+    const top = paths.isAbsolute(named) ? named : paths.join(__dirname, '../../', named);
+    const root = paths.dirname(top);
+    const inside = full => {
+        const rel = paths.relative(root, full);
+        return !!rel && !rel.startsWith('..') && !paths.isAbsolute(rel);
+    };
+    const out = [];
+    const seen = new Set();
+    const read = (full, depth) => {
+        if (
+            seen.has(full) ||
+            out.length >= exports.MaxGalleryFiles ||
+            depth > MaxGalleryDepth ||
+            !inside(full)
+        ) {
+            return;
+        }
+        seen.add(full);
+        let body;
+        try {
+            if (fs.statSync(full).size > exports.MaxGalleryBytes) {
+                return;
+            }
+            body = fs.readFileSync(full);
+        } catch (e) {
+            return;
+        }
+        out.push({
+            sha256: crypto.createHash('sha256').update(body).digest('hex'),
+            size: body.length,
+            kind: 'gallery',
+            mediaType: 'text/plain; charset=utf-8',
+            for: 'gallery',
+            path: full,
+            galleryPath: paths.relative(root, full).split(paths.sep).join('/'),
+        });
+        //  the files it includes, where they are
+        let g;
+        try {
+            g = Hjson.parse(body.toString('utf8'));
+        } catch (e) {
+            return;
+        }
+        for (const item of _.isPlainObject(g) && Array.isArray(g.items) ? g.items : []) {
+            if (
+                _.isPlainObject(item) &&
+                _.isString(item.include) &&
+                !paths.isAbsolute(item.include) &&
+                !item.include.includes('\\')
+            ) {
+                read(paths.join(paths.dirname(full), item.include), depth + 1);
+            }
+        }
+    };
+    read(top, 0);
+    return setImmediate(() => cb(out, out.length ? root : null));
+}
+
+//  |entries| with their paths from the gallery's folder |root|, those in it
+//  (a model a gallery names by its path)
+function withGalleryPaths(entries, root) {
+    if (!root) {
+        return entries;
+    }
+    return entries.map(e => {
+        if (e.galleryPath || !_.isString(e.path) || !paths.isAbsolute(e.path)) {
+            return e;
+        }
+        const rel = paths.relative(root, e.path);
+        return !rel || rel.startsWith('..') || paths.isAbsolute(rel)
+            ? e
+            : { ...e, galleryPath: rel.split(paths.sep).join('/') };
+    });
+}
+
 //  The record: each file once, the first entry for it kept, at most MaxFiles
 function buildManifest(entries, config = Config(), now = new Date()) {
     const seen = new Set();
@@ -208,6 +303,9 @@ function buildManifest(entries, config = Config(), now = new Date()) {
                     made: e.made,
                     //  who made a slot's look, and its licence
                     credit: e.credit,
+                    //  where it is from the board's gallery's folder (leaf
+                    //  1.2): a gallery file's, and a model's in that folder
+                    path: e.galleryPath,
                 },
                 _.isUndefined
             )
@@ -236,38 +334,41 @@ const same = (a, b) =>
 //
 function publishManifest(account, entries, cb) {
     const config = Config();
-    return artEntries(account, config, art => {
-        const all = [...art, ...entries];
-        served.clear();
-        loaded = true;
-        for (const e of all) {
-            if (!served.has(e.sha256) && served.size < exports.MaxFiles) {
-                served.set(e.sha256, e);
-            }
-        }
-        saveServed();
-        const record = buildManifest(all, config);
-        const collection = record.$type;
-        return AtProtoOAuth.boardRequest(
-            account.did,
-            'GET',
-            'com.atproto.repo.getRecord',
-            { repo: account.did, collection, rkey: 'self' },
-            (err, existing) => {
-                //  none yet (or not readable): write it
-                if (!err && same(_.get(existing, 'value'), record)) {
-                    return cb(null);
+    return artEntries(account, config, art =>
+        galleryEntries(config, (gallery, root) => {
+            //  the gallery's files first, its top one first (the hub reads it so)
+            const all = withGalleryPaths([...gallery, ...art, ...entries], root);
+            served.clear();
+            loaded = true;
+            for (const e of all) {
+                if (!served.has(e.sha256) && served.size < exports.MaxFiles) {
+                    served.set(e.sha256, e);
                 }
-                return AtProtoOAuth.boardRequest(
-                    account.did,
-                    'POST',
-                    'com.atproto.repo.putRecord',
-                    { repo: account.did, collection, rkey: 'self', record },
-                    err => cb(err || null)
-                );
             }
-        );
-    });
+            saveServed();
+            const record = buildManifest(all, config);
+            const collection = record.$type;
+            return AtProtoOAuth.boardRequest(
+                account.did,
+                'GET',
+                'com.atproto.repo.getRecord',
+                { repo: account.did, collection, rkey: 'self' },
+                (err, existing) => {
+                    //  none yet (or not readable): write it
+                    if (!err && same(_.get(existing, 'value'), record)) {
+                        return cb(null);
+                    }
+                    return AtProtoOAuth.boardRequest(
+                        account.did,
+                        'POST',
+                        'com.atproto.repo.putRecord',
+                        { repo: account.did, collection, rkey: 'self', record },
+                        err => cb(err || null)
+                    );
+                }
+            );
+        })
+    );
 }
 
 //

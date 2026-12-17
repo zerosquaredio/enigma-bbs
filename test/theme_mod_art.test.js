@@ -14,6 +14,8 @@ const paths = require('path');
 const configModule = require('../core/config.js');
 const loggerModule = require('../core/logger.js');
 const UserProps = require('../core/user_property.js');
+const { ANSIEscapeParser } = require('../core/ansi_escape_parser.js');
+const { parserThrowsOn } = require('./helpers/parser_throws.js');
 
 //  Late bound: client_term.js captures the logger at load
 let ClientTerminal;
@@ -456,6 +458,30 @@ exports.getModule = class extends MenuModule {};
         });
     });
 
+    describe('ansiPrepOptions: art that cannot be prepared', function () {
+        it('displayThemeArt() shows the art as it is, and calls back once', function (done) {
+            write(paths.join(modArt, 'PREPFAIL.ans'), 'mod prep \x1b[1mfail\r\n');
+            const restore = parserThrowsOn(ANSIEscapeParser, 'm', 1); //  the prep, not the display
+            const s = session();
+            let calls = 0;
+            theme.displayThemeArt(
+                {
+                    client: s.client,
+                    name: 'PREPFAIL',
+                    modArtPath: modArt,
+                    ansiPrepOptions: { cols: 80, rows: 'auto' },
+                },
+                err => {
+                    calls += 1;
+                    restore();
+                    assert.ifError(err);
+                    assert.equal(calls, 1);
+                    return done();
+                }
+            );
+        });
+    });
+
     describe('native art in a mod folder: the type policy, as in a theme', function () {
         const native = { acceptNative: true };
 
@@ -525,6 +551,25 @@ exports.getModule = class extends MenuModule {};
                 )
             );
         }
+
+        it('displayAsset() gives the height of art passed as a Buffer', async function () {
+            const { inst, s } = await modMenu();
+            const show = what =>
+                new Promise((resolve, reject) =>
+                    inst.displayAsset(what, {}, (err, artData) =>
+                        err ? reject(err) : resolve(artData)
+                    )
+                );
+            const fromFile = await show('LAMP');
+            const fromBuffer = await show(Buffer.from('line 1\r\nline 2\r\nline 3\r\n'));
+            assert.ok(s.sent().includes('line 3'));
+            assert.equal(fromBuffer.height, 3);
+            assert.equal(fromFile.height, 1);
+            assert.deepEqual(
+                Object.keys(fromBuffer).sort(),
+                Object.keys(fromFile).sort()
+            );
+        });
 
         it('displayAsset() finds art in the mod folder', async function () {
             const { inst, s } = await modMenu();

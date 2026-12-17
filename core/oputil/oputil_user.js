@@ -629,10 +629,17 @@ ActivityPub  : ${apSettings.enabled ? 'enabled' : 'disabled'}`;
                 return 'N/A';
             }
         };
-        infoDump += `\nOTP secret   : ${
-            user.getProperty(UserProps.AuthFactor2OTPSecret) || 'N/A'
+        const storedSecret = user.getProperty(UserProps.AuthFactor2OTPSecret);
+        const otpMod = require('../user_2fa_otp').otpFromType(otp);
+        let appSecret = storedSecret;
+        if (storedSecret && otpMod) {
+            appSecret = require('../user_2fa_otp').secretForApp(otpMod, storedSecret);
         }
-OTP Backup   : ${backupCodesOrNa()}`;
+        infoDump += `\nOTP secret   : ${appSecret || 'N/A'}`;
+        if (appSecret && appSecret !== storedSecret) {
+            infoDump += ` (for an app; stored: ${storedSecret})`;
+        }
+        infoDump += `\nOTP Backup   : ${backupCodesOrNa()}`;
     }
 
     console.info(infoDump);
@@ -657,6 +664,8 @@ function twoFactorAuthOTP(user) {
             UserProps.AuthFactor2OTP,
             UserProps.AuthFactor2OTPSecret,
             UserProps.AuthFactor2OTPBackupCodes,
+            UserProps.AuthFactor2OTPLastStep,
+            UserProps.AuthFactor2OTPCounter,
         ];
         return user.removeProperties(props, err => {
             if (err) {
@@ -719,7 +728,19 @@ function twoFactorAuthOTP(user) {
                     ),
                 };
                 user.persistProperties(props, err => {
-                    return callback(err, otpInfo);
+                    if (err) {
+                        return callback(err, otpInfo);
+                    }
+                    //  a new secret: the last step or counter was for the old one
+                    return user.removeProperties(
+                        [
+                            UserProps.AuthFactor2OTPLastStep,
+                            UserProps.AuthFactor2OTPCounter,
+                        ],
+                        err => {
+                            return callback(err, otpInfo);
+                        }
+                    );
                 });
             },
         ],
@@ -728,7 +749,11 @@ function twoFactorAuthOTP(user) {
                 console.error(err.message);
             } else {
                 console.info(`OTP enabled for  : ${user.username}`);
-                console.info(`Secret           : ${otpInfo.secret}`);
+                //  what an app takes; the stored one only differs for TOTP/HOTP
+                console.info(`Secret           : ${otpInfo.secretForApp}`);
+                if (otpInfo.secretForApp !== otpInfo.secret) {
+                    console.info(`Secret (stored)  : ${otpInfo.secret}`);
+                }
                 console.info(`Backup codes     : ${otpInfo.backupCodes.join(', ')}`);
 
                 if (otpInfo.qr) {

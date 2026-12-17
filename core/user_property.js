@@ -106,6 +106,8 @@ module.exports = {
     AuthFactor2OTP: 'auth_factor2_otp', //  If present, OTP type for 2FA. See OTPTypes
     AuthFactor2OTPSecret: 'auth_factor2_otp_secret', //  Secret used in conjunction with OTP 2FA
     AuthFactor2OTPBackupCodes: 'auth_factor2_otp_backup', //  JSON array of backup codes
+    AuthFactor2OTPLastStep: 'auth_factor2_otp_last_step', //  last TOTP time step accepted (RFC 6238 5.2)
+    AuthFactor2OTPCounter: 'auth_factor2_otp_counter', //  next HOTP counter expected (RFC 4226 7.2)
 
     AtProtoDid: 'atproto_did', //  AT Protocol (Bluesky) DID this user logs in with
     AtProtoHandle: 'atproto_handle', //  Handle at last AT login; display only, never used for lookup
@@ -128,3 +130,24 @@ module.exports = {
     NewScanAreaTags: 'newscan_area_tags', //  JSON array of areaTag strings; empty/absent = scan all
     NewScanMinTimestamp: 'newscan_min_timestamp', //  ISO timestamp floor; effective last-read = MAX(per-area pointer, id@floor)
 };
+
+//
+//  Properties that hold account secrets: password-derived material, 2FA
+//  secrets, one-time tokens and private keys. They must never reach a log or
+//  any other serialized form of a user; User.toJSON() and the logger's
+//  hideSensitive() both leave them out (see user.js and logger.js).
+//
+//  Not enumerable, so code walking the property names above (top_x.js, the
+//  pref__ test) does not see it.
+//
+Object.defineProperty(module.exports, 'SecretProperties', {
+    value: Object.freeze([
+        module.exports.PassPbkdf2Salt,
+        module.exports.PassPbkdf2Dk,
+        module.exports.AuthFactor2OTPSecret,
+        module.exports.AuthFactor2OTPBackupCodes,
+        module.exports.EmailPwResetToken,
+        module.exports.PrivateActivityPubSigningKey,
+    ]),
+    enumerable: false,
+});

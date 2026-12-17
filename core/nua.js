@@ -6,7 +6,6 @@ const MenuModule = require('./menu_module.js').MenuModule;
 const User = require('./user.js');
 const theme = require('./theme.js');
 const { login, enterOrKick } = require('./system_menu_method.js');
-const Config = require('./config.js').get;
 const messageArea = require('./message_area.js');
 const { getISOTimestampString } = require('./database.js');
 const UserProps = require('./user_property.js');
@@ -127,7 +126,6 @@ exports.getModule = class NewUserAppModule extends MenuModule {
             //
             submitApplication: function (formData, extraArgs, cb) {
                 const newUser = new User();
-                const config = Config();
 
                 newUser.username = formData.value.username;
 
@@ -229,15 +227,6 @@ exports.getModule = class NewUserAppModule extends MenuModule {
                             { username: formData.value.username, userId: newUser.userId },
                             `New user "${formData.value.username}" created`
                         );
-
-                        //  Cache SysOp information now
-                        //  :TODO: Similar to bbs.js. DRY
-                        if (newUser.isSysOp()) {
-                            config.general.sysOp = {
-                                username: formData.value.username,
-                                properties: newUser.properties,
-                            };
-                        }
 
                         if (self.atProtoIdentity) {
                             return self.loginAtProtoApplicant(newUser, extraArgs, cb);

@@ -339,12 +339,20 @@ describe('account lockout (users.failedLogin)', function () {
         });
     });
 
-    //  counts the password checks made while it is in place
+    //
+    //  Counts the password checks made while it is in place (|calls|), and
+    //  apart from them the stand-in derivations a password login refused
+    //  before its check makes, so it takes as long (|standIns|, #1179)
+    //
     function countDerives() {
         const derive = User.generatePasswordDerivedKey;
-        const counter = { calls: 0 };
+        const counter = { calls: 0, standIns: 0 };
         User.generatePasswordDerivedKey = function (...args) {
-            ++counter.calls;
+            if (User.unknownUserSalt() === args[1]) {
+                ++counter.standIns;
+            } else {
+                ++counter.calls;
+            }
             return derive.apply(User, args);
         };
         counter.restore = () => (User.generatePasswordDerivedKey = derive);
@@ -375,6 +383,7 @@ describe('account lockout (users.failedLogin)', function () {
                 assert.equal(right.err.message, wrong.err.message);
                 assert.equal(right.user.isAuthenticated(), false);
                 assert.equal(derives.calls, 0, 'no password was checked');
+                assert.equal(derives.standIns, 2, 'one stand-in each');
                 //  nothing counted
                 assert.equal(getProp(userId, UserProps.FailedLoginAttempts), '1');
             });
@@ -394,6 +403,7 @@ describe('account lockout (users.failedLogin)', function () {
             assert.match(right.err.message, /Account is not active/);
             assert.equal(right.err.message, wrong.err.message);
             assert.equal(derives.calls, 0);
+            assert.equal(derives.standIns, 2);
         });
 
         it('a lock that ran out over a disabled account: the right and a wrong password both get Disabled', async () => {
@@ -920,31 +930,34 @@ describe('account lockout (users.failedLogin)', function () {
         //  with 2FA, after the password (factor 1) checked out
         //
         describe('the one-time password step', () => {
-            const authenticator = require('otplib/authenticator');
+            //  googleAuth: base32 secret, SHA-1, 30 seconds, 6 digits; here
+            //  the RFC 6238 test key, '12345678901234567890'. Every code
+            //  checked goes through otplib's TOTP verifySync().
+            const totp = require('@otplib/totp');
+            const { crypto: nodeCrypto } = require('@otplib/plugin-crypto-node');
             const BackupCodes = ['bakoda-bikod', 'bokud-bukod'];
-            let secret;
+            const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
             let verifies;
             let savedVerify;
 
-            before(() => {
-                authenticator.options = { crypto: require('crypto') };
-                secret = authenticator.generateSecret();
-            });
-
             beforeEach(() => {
                 verifies = 0;
-                savedVerify = authenticator.verify;
-                authenticator.verify = function (...args) {
+                savedVerify = totp.verifySync;
+                totp.verifySync = function (...args) {
                     ++verifies;
                     return savedVerify.apply(this, args);
                 };
             });
 
             afterEach(() => {
-                authenticator.verify = savedVerify;
+                totp.verifySync = savedVerify;
             });
 
-            const rightCode = () => authenticator.generate(secret);
+            const rightCode = () =>
+                totp.generateSync({
+                    secret: new Uint8Array(Buffer.from('12345678901234567890')),
+                    crypto: nodeCrypto,
+                });
             //  a code that is neither the current one nor a backup code
             const wrongCode = () => (rightCode() === '000000' ? '111111' : '000000');
 
@@ -1010,6 +1023,7 @@ describe('account lockout (users.failedLogin)', function () {
                 const second = await factor2(client, wrongCode());
                 assert.equal(first.reasonCode, ErrorReasons.Invalid2FA);
                 assert.equal(second.reasonCode, ErrorReasons.Invalid2FA);
+                assert.ok(verifies > 0, 'the codes were checked');
                 assert.equal(getProp(userId, UserProps.FailedLoginAttempts), '2');
 
                 const third = await factor2(client, wrongCode());

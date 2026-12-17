@@ -6,7 +6,7 @@ const userDb = require('./database.js').dbs.user;
 const { coerceToText } = require('./database.js');
 const Config = require('./config.js').get;
 const userGroup = require('./user_group.js');
-const { Errors, ErrorReasons } = require('./enig_error.js');
+const { Errors, ErrorReasons, ErrorCodes } = require('./enig_error.js');
 const Events = require('./events.js');
 const UserProps = require('./user_property.js');
 const Log = require('./logger.js').log;
@@ -25,6 +25,35 @@ const ssh2 = require('ssh2');
 const AvatarGenerator = require('avatar-generator');
 const paths = require('path');
 const fse = require('fs-extra');
+
+//  see User.unknownUserSalt()
+let unknownUserSalt;
+
+//
+//  PBKDF2 as passwords are hashed here (the password hex encoded first),
+//  asynchronously on the libuv pool: cb(err, dk as hex). Not within the hash
+//  gate by itself: callers hold a slot (see User.generatePasswordDerivedKey()).
+//  Bad input throws, before anything is started.
+//
+function derivePasswordKeyHex(password, salt, options, cb) {
+    crypto.pbkdf2(
+        Buffer.from(password).toString('hex'),
+        salt,
+        options.iterations,
+        options.keyLen,
+        options.digest,
+        (err, dk) => (err ? cb(err) : cb(null, dk.toString('hex')))
+    );
+}
+
+//  Whether |dk| (hex) is |storedDk| (hex), in constant time
+function derivedKeyMatches(dk, storedDk) {
+    const dkBuf = Buffer.from(dk, 'hex');
+    const storedBuf = Buffer.from(storedDk, 'hex');
+    //  timingSafeEqual requires equal-length buffers; length mismatch
+    //  means stored params don't match what we derived — treat as failure.
+    return dkBuf.length === storedBuf.length && crypto.timingSafeEqual(dkBuf, storedBuf);
+}
 
 //  what decides whether an account is locked, and whether a lock runs out
 const LockPropertyNames = [
@@ -125,6 +154,19 @@ module.exports = class User {
         this.statusFlags = User.StatusFlags.None;
         delete this.authenticated;
         delete this.sessionId;
+    }
+
+    //
+    //  What JSON.stringify() -- and so a log line -- gets for a User: all of
+    //  it but the account secrets (UserProps.SecretProperties). Left out, not
+    //  masked, so a User rebuilt from this and saved cannot overwrite the
+    //  real values with a placeholder. Code that needs a secret reads it
+    //  with getProperty().
+    //
+    toJSON() {
+        return Object.assign({}, this, {
+            properties: _.omit(this.properties, UserProps.SecretProperties),
+        });
     }
 
     isValid() {
@@ -707,35 +749,138 @@ module.exports = class User {
         const self = this;
         const tempAuthInfo = {};
 
-        const validatePassword = (props, callback) => {
-            const hashParams = User.getHashParams(props);
-            User.generatePasswordDerivedKey(
-                authInfo.password,
-                props[UserProps.PassPbkdf2Salt],
-                hashParams,
-                (err, dk) => {
-                    if (err) {
-                        //  given up on without hashing (the caller went, or
-                        //  too much was waiting): no attempt at the password
-                        if (LoginLimiter.isGateError(err)) {
-                            tempAuthInfo.notCounted = true;
-                        }
-                        return callback(err);
-                    }
+        //
+        //  For a password login refused without a derivation at the current
+        //  parameters (a name that does not exist; an account locked,
+        //  disabled or waiting for activation; a password with nothing to
+        //  check it against, see validatePassword(), which makes its own for
+        //  a wrong one against a legacy hash): derive a key from the password
+        //  all the same, with the current parameters and a fixed dummy salt
+        //  (see unknownUserSalt()), then answer with |err|. The refusal takes
+        //  as long as a wrong password for an account that exists; otherwise
+        //  the time it takes tells whether an account exists, even where
+        //  every refusal has the same answer (REST). The derivation goes
+        //  through the hash gate within the attempt, as a real one does; if
+        //  the gate gives up on it, the answer is the gate's (see the end).
+        //  An SSH key login derives no key for a real account either.
+        //
+        //  no password in this login: an SSH key, or an AT login (its DID
+        //  proven by OAuth before this) that isn't linking with a password
+        const withoutPassword = () =>
+            User.AuthFactor1Types.SSHPubKey === authInfo.type ||
+            (User.AuthFactor1Types.AtProto === authInfo.type &&
+                !authInfo.linkWithPassword);
 
-                    if (!User.derivedKeyMatches(dk, props)) {
-                        return callback(Errors.AccessDenied('Invalid password'));
-                    }
-
-                    tempAuthInfo.passwordOk = true;
-
-                    //  a legacy hash is upgraded once the login is accepted
-                    //  (see upgradePasswordHash()), never for a refused one
-                    tempAuthInfo.needsRehash = User.needsRehash(props);
-
-                    return callback(null);
-                }
+        const standInDerivation = (err, callback) => {
+            if (withoutPassword()) {
+                return callback(err);
+            }
+            return User.generatePasswordDerivedKey(
+                'string' === typeof authInfo.password ? authInfo.password : '',
+                User.unknownUserSalt(),
+                User.PBKDF2,
+                () => callback(err)
             );
+        };
+
+        const validatePassword = (props, callback) => {
+            //
+            //  Nothing a password could match (no salt or key stored for the
+            //  account), or no password to try (not a string, as a protocol
+            //  may hand on): refused as a wrong password is, after the same
+            //  work, and counted as one. Derived as is, either throws at once.
+            //
+            if (
+                'string' !== typeof authInfo.password ||
+                !props[UserProps.PassPbkdf2Salt] ||
+                !props[UserProps.PassPbkdf2Dk]
+            ) {
+                return standInDerivation(
+                    Errors.AccessDenied('Invalid password'),
+                    callback
+                );
+            }
+
+            const hashParams = User.getHashParams(props);
+            const storedDk = props[UserProps.PassPbkdf2Dk];
+
+            const checked = (err, matches) => {
+                if (err) {
+                    //  given up on without hashing (the caller went, or
+                    //  too much was waiting): no attempt at the password
+                    if (LoginLimiter.isGateError(err)) {
+                        tempAuthInfo.notCounted = true;
+                    }
+                    return callback(err);
+                }
+
+                if (!matches) {
+                    return callback(Errors.AccessDenied('Invalid password'));
+                }
+
+                tempAuthInfo.passwordOk = true;
+
+                //  a legacy hash is upgraded once the login is accepted
+                //  (see upgradePasswordHash()), never for a refused one
+                tempAuthInfo.needsRehash = User.needsRehash(props);
+
+                return callback(null);
+            };
+
+            if (!User.needsRehash(props)) {
+                return User.generatePasswordDerivedKey(
+                    authInfo.password,
+                    props[UserProps.PassPbkdf2Salt],
+                    hashParams,
+                    (err, dk) =>
+                        err
+                            ? checked(err)
+                            : checked(null, derivedKeyMatches(dk, storedDk))
+                );
+            }
+
+            //
+            //  A hash at other parameters than the current ones (a legacy
+            //  one is far cheaper) would answer a wrong password in another
+            //  time than every other refusal, and so mark the account. So a
+            //  wrong one is followed by a stand-in at the current parameters
+            //  (as standInDerivation() makes), in the same slot of the gate:
+            //  given back between the two, the stand-in would queue again,
+            //  behind whatever came meanwhile, and under load take far
+            //  longer than any other refusal. A right password is upgraded
+            //  instead (see upgradePasswordHash()).
+            //
+            return LoginLimiter.withHashSlot(done => {
+                derivePasswordKeyHex(
+                    authInfo.password,
+                    props[UserProps.PassPbkdf2Salt],
+                    hashParams,
+                    (err, dk) => {
+                        if (err) {
+                            return done(err);
+                        }
+                        if (derivedKeyMatches(dk, storedDk)) {
+                            return done(null, true);
+                        }
+                        //
+                        //  The stand-in's own outcome does not matter. This
+                        //  runs in the first derivation's callback, outside
+                        //  the gate's own try, so a throw here would keep the
+                        //  slot for good: catch it.
+                        //
+                        try {
+                            return derivePasswordKeyHex(
+                                authInfo.password,
+                                User.unknownUserSalt(),
+                                User.PBKDF2,
+                                () => done(null, false)
+                            );
+                        } catch (e) {
+                            return done(null, false);
+                        }
+                    }
+                );
+            }, checked);
         };
 
         //
@@ -844,7 +989,7 @@ module.exports = class User {
                     //  attempt's store, so its derivation takes the
                     //  attempt's place in the hash queue.
                     //
-                    if (User.AuthFactor1Types.SSHPubKey === authInfo.type) {
+                    if (withoutPassword()) {
                         return callback(null);
                     }
                     LoginLimiter.beforeCheck(
@@ -857,15 +1002,14 @@ module.exports = class User {
                     );
                 },
                 function fetchUserId(callback) {
-                    //
-                    //  Should a stand-in derivation for a name that does not
-                    //  exist be added here (#1179, PR #1186), it runs inside
-                    //  the attempt; if the gate gives up on it, the answer is
-                    //  the gate's (see the end), whatever it passes on.
-                    //
                     User.getUserIdAndName(username, (err, uid, un) => {
                         tempAuthInfo.userId = uid;
                         tempAuthInfo.username = un;
+
+                        //  no such user: a stand-in derivation (#1179)
+                        if (err && ErrorCodes.DoesNotExist === err.code) {
+                            return standInDerivation(err, callback);
+                        }
 
                         return callback(err);
                     });
@@ -884,15 +1028,18 @@ module.exports = class User {
                     //  A lock in force refuses before the password or key is
                     //  looked at: the answer is the same either way, so it
                     //  tells nothing about them, and the attempt is not
-                    //  counted.
+                    //  counted. A password login still pays for a stand-in
+                    //  derivation, so the refusal takes as long as a wrong
+                    //  password (#1179).
                     //
                     if (
                         User.LockState.InForce ===
                         User.getLockState(tempAuthInfo.properties)
                     ) {
                         tempAuthInfo.notCounted = true;
-                        return callback(
-                            Errors.AccessDenied('Account is locked', ErrorReasons.Locked)
+                        return standInDerivation(
+                            Errors.AccessDenied('Account is locked', ErrorReasons.Locked),
+                            callback
                         );
                     }
                     return callback(null);
@@ -910,7 +1057,7 @@ module.exports = class User {
                     const statusErr = User.accountStatusError(tempAuthInfo.properties);
                     if (statusErr) {
                         tempAuthInfo.notCounted = true;
-                        return callback(statusErr);
+                        return standInDerivation(statusErr, callback);
                     }
                     return callback(null);
                 },
@@ -1011,9 +1158,10 @@ module.exports = class User {
                 //
                 //  With authInfo.deferRefund the caller gives it back
                 //  itself, through authInfo.refundAttempt(), once it has
-                //  accepted the login: for one whose answer to a right
-                //  password still refused (a second factor it can not ask
-                //  for) is the same as to a wrong one (REST).
+                //  accepted the login: for one where a right password is
+                //  not a login yet (REST, whose 2FA accounts get a challenge
+                //  for their code: the token comes back once the code checks
+                //  out, see core/rest/routes/auth.js).
                 //
                 const attempt = tempAuthInfo.limiterAttempt;
 
@@ -1021,8 +1169,9 @@ module.exports = class User {
                 //  A derivation the gate gave up on (too busy, or the caller
                 //  went) answers with the gate's error, real name or not,
                 //  and counts toward nothing: the same answer and effects
-                //  for a name that does not exist (with a stand-in derivation,
-                //  should one be added) as for one that does.
+                //  for a name that does not exist, or an account refused by
+                //  its status (their stand-in derivations), as for a wrong
+                //  password.
                 //
                 if (attempt && attempt.gateError) {
                     attempt.finish();
@@ -1276,10 +1425,87 @@ module.exports = class User {
     }
 
     //
+    //  cb-less: records |step| as the last TOTP time step accepted for
+    //  |userId| if it is later than the one stored. true if it was, false if
+    //  a code for that step (or a later one) was accepted already. One
+    //  statement, so two logins with the same code at once cannot both have
+    //  it (RFC 6238 section 5.2). A stored value that is not a number (only a
+    //  hand edit gets there) counts as no step at all. Throws if the database
+    //  does.
+    //
+    static claimTotpTimeStep(userId, step) {
+        return User._raiseIntegerProperty(userId, UserProps.AuthFactor2OTPLastStep, step);
+    }
+
+    //
+    //  cb-less: the counter-based (HOTP) counterpart of claimTotpTimeStep().
+    //  Records |next|, the counter after the one a code was accepted for, as
+    //  the next counter expected for |userId| if it is past the one stored.
+    //  true if it was, false if a code for that counter (or a later one) was
+    //  accepted already, by another login at the same moment, say. Throws if
+    //  the database does.
+    //
+    static claimHotpCounter(userId, next) {
+        return User._raiseIntegerProperty(userId, UserProps.AuthFactor2OTPCounter, next);
+    }
+
+    //
+    //  cb-less: the next HOTP counter expected for |userId| as stored now: 0
+    //  (a new secret) if there is none, or it is not a number. Throws if the
+    //  database does.
+    //
+    static loadHotpCounter(userId) {
+        const row = userDb
+            .prepare(
+                `SELECT prop_value FROM user_property
+                WHERE user_id = ? AND prop_name = ?;`
+            )
+            .get(userId, UserProps.AuthFactor2OTPCounter);
+        const counter = row ? parseInt(row.prop_value, 10) : NaN;
+        return Number.isInteger(counter) && counter >= 0 ? counter : 0;
+    }
+
+    //
+    //  Sets |propName| to the whole number |value| only if that is more than
+    //  what is stored, in one statement: two callers racing for the same
+    //  value cannot both have it. Compared as numbers; nothing stored counts
+    //  as -1, and something that is not a number as 0 (SQLite's CAST of text
+    //  to an integer). true if it was set.
+    //
+    static _raiseIntegerProperty(userId, propName, value) {
+        const info = userDb
+            .prepare(
+                `INSERT INTO user_property (user_id, prop_name, prop_value)
+                VALUES (?, ?, ?)
+                ON CONFLICT(user_id, prop_name) DO UPDATE SET prop_value = excluded.prop_value
+                WHERE COALESCE(CAST(user_property.prop_value AS INTEGER), -1) < CAST(excluded.prop_value AS INTEGER);`
+            )
+            .run(userId, propName, String(value));
+        return 1 === info.changes;
+    }
+
+    //
+    //  cb-less: the last TOTP time step accepted for |userId| as stored now,
+    //  or null if there is none (or it is not a number). Throws if the
+    //  database does.
+    //
+    static loadTotpTimeStep(userId) {
+        const row = userDb
+            .prepare(
+                `SELECT prop_value FROM user_property
+                WHERE user_id = ? AND prop_name = ?;`
+            )
+            .get(userId, UserProps.AuthFactor2OTPLastStep);
+        const step = row ? parseInt(row.prop_value, 10) : NaN;
+        return Number.isInteger(step) ? step : null;
+    }
+
+    //
     //  The persist and remove methods below call |cb| outside their try, so
     //  a throw from the caller's callback is not caught and reported back
     //  through that same callback as a database error.
     //
+
     static persistPropertyByUserId(userId, propName, propValue, cb) {
         let error = null;
         try {
@@ -1910,6 +2136,21 @@ module.exports = class User {
         });
     }
 
+    //
+    //  The salt authenticateFactor1() derives a stand-in key with, for a
+    //  password login refused without a derivation at the current
+    //  parameters: a user name that does not exist, an account refused by its
+    //  status, a wrong password against a legacy hash (see standInDerivation
+    //  and validatePassword there). Made once, at first use, and never stored:
+    //  no password ever matches against it.
+    //
+    static unknownUserSalt() {
+        if (!unknownUserSalt) {
+            unknownUserSalt = crypto.randomBytes(User.PBKDF2.saltLen).toString('hex');
+        }
+        return unknownUserSalt;
+    }
+
     static generatePasswordDerivedKeySalt(cb) {
         crypto.randomBytes(User.PBKDF2.saltLen, (err, salt) => {
             if (err) {
@@ -1931,23 +2172,8 @@ module.exports = class User {
         //  which gives the slot back and calls back with the error.
         //
         LoginLimiter.withHashSlot(
-            done => {
-                crypto.pbkdf2(
-                    Buffer.from(password).toString('hex'),
-                    salt,
-                    options.iterations,
-                    options.keyLen,
-                    options.digest,
-                    done
-                );
-            },
-            (err, dk) => {
-                if (err) {
-                    return cb(err);
-                }
-
-                return cb(null, dk.toString('hex'));
-            }
+            done => derivePasswordKeyHex(password, salt, options, done),
+            cb
         );
     }
 };

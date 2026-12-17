@@ -1,5 +1,5 @@
 const ArchiveUtil = require('./archive_util');
-const { endWriteStream } = require('./file_util');
+const { endWriteStream, destroyWriteStream } = require('./file_util');
 const { Errors } = require('./enig_error');
 const Message = require('./message');
 const { splitTextAtTerms } = require('./string_util');
@@ -19,7 +19,7 @@ const Config = (...args) => configModule.get(...args);
 const SysProps = require('./system_property');
 const UserProps = require('./user_property');
 const { numToMbf32 } = require('./mbf');
-const { getEncodingFromCharacterSetIdentifier } = require('./ftn_util');
+const { getExportEncodingFromCharacterSet } = require('./ftn_util');
 
 const { EventEmitter } = require('events');
 const temptmp = require('temptmp');
@@ -87,6 +87,58 @@ const SMBTZToUTCOffset = {
 };
 
 const UTCOffsetToSMBTZ = _.invert(SMBTZToUTCOffset);
+
+//
+//  A Synchronet "@TZ:" value (hex, any case) as minutes east of UTC, or null
+//  if it cannot be read. Decoded the way smb_tzutc() does (smbdefs.h /
+//  smblib.c) rather than looked up, so that every zone is understood, not
+//  only the named ones above:
+//
+//  * a value from -1000 to 1000 as a signed 16 bit number is the offset in
+//    minutes, as current Synchronet writes it ("fed4" = -300, UTC-5);
+//  * otherwise the low 12 bits are the minutes, WESTERN_ZONE (0x2000) or
+//    US_ZONE (0x4000) put them west of UTC, EASTERN_ZONE (0x1000) east, and
+//    DAYLIGHT (0x8000) adds an hour.
+//
+function smbTZToUTCOffsetMinutes(tz) {
+    if (!_.isString(tz) || !/^[0-9a-f]{1,4}$/i.test(tz.trim())) {
+        return null;
+    }
+    const zone = parseInt(tz.trim(), 16);
+    const signed = zone & 0x8000 ? zone - 0x10000 : zone;
+    if (signed >= -1000 && signed <= 1000) {
+        return signed;
+    }
+    const minutes = zone & 0x0fff;
+    const daylight = zone & 0x8000 ? 60 : 0;
+    if (zone & (0x2000 | 0x4000)) {
+        return -minutes + daylight;
+    }
+    if (zone & 0x1000) {
+        return minutes + daylight;
+    }
+    return null;
+}
+
+//
+//  A UTC offset in minutes as a Synchronet "@TZ:" value: the named zone if
+//  there is one, otherwise the offset itself as a signed 16 bit number in hex
+//  ("fed4" = -300), which Synchronet reads for any value from -1000 to 1000.
+//
+function utcOffsetMinutesToSMBTZ(minutes) {
+    const sign = minutes < 0 ? '-' : '+';
+    const abs = Math.abs(minutes);
+    const named =
+        UTCOffsetToSMBTZ[
+            `${sign}${String(Math.trunc(abs / 60)).padStart(2, '0')}:${String(
+                abs % 60
+            ).padStart(2, '0')}`
+        ];
+    if (named) {
+        return named;
+    }
+    return ((minutes + 0x10000) & 0xffff).toString(16).padStart(4, '0');
+}
 
 const QWKMessageBlockSize = 128;
 const QWKHeaderTimestampFormat = 'MM-DD-YYHH:mm';
@@ -721,6 +773,11 @@ class QWKPacketReader extends EventEmitter {
                                             .trim();
                                     });
 
+                                    //  kept as it arrived for the message UUID, in
+                                    //  case it cannot be read (see below)
+                                    header.rawTimestamp = header.timestamp
+                                        .replace(/\0/g, '')
+                                        .trim();
                                     header.timestamp = moment(
                                         header.timestamp,
                                         QWKHeaderTimestampFormat
@@ -746,10 +803,13 @@ class QWKPacketReader extends EventEmitter {
 
                                     //  if we have HEADERS.DAT with a 'Utf8' override for this message,
                                     //  the overridden to/from/subject/message fields are UTF-8
+                                    //  (a section need not have a Utf8 key at all)
                                     if (
                                         currMessage.headersExtension &&
                                         'true' ===
-                                            currMessage.headersExtension.Utf8.toLowerCase()
+                                            String(
+                                                currMessage.headersExtension.Utf8 || ''
+                                            ).toLowerCase()
                                     ) {
                                         encoding = 'utf8';
                                     }
@@ -803,11 +863,38 @@ class QWKPacketReader extends EventEmitter {
                                         Tear: /^--- /,
                                     };
 
+                                    //
+                                    //  The text ends at the first origin line. Only the
+                                    //  tear line at the end of it is the tear line, by the
+                                    //  rule the reader and FTN import use (see
+                                    //  findTrailerLines() in message.js): a "--- " line
+                                    //  anywhere else, such as a "--- snip ---" divider, is
+                                    //  text, and the text after it is kept. A tear line
+                                    //  followed by a tagline stays in the text with it.
+                                    //
+                                    let endOfText = messageLines.findIndex(line =>
+                                        MessageTrailers.Origin.test(line)
+                                    );
+                                    if (-1 === endOfText) {
+                                        endOfText = messageLines.length;
+                                    }
+                                    const trailer = Message.findTrailerLines(
+                                        messageLines.slice(0, endOfText)
+                                    );
+                                    const tearLineIndex =
+                                        -1 === trailer.taglineIndex &&
+                                        trailer.tearLineIndex > -1 &&
+                                        MessageTrailers.Tear.test(
+                                            messageLines[trailer.tearLineIndex]
+                                        )
+                                            ? trailer.tearLineIndex
+                                            : -1;
+
                                     const qwkKludge = {};
                                     const ftnProperty = {};
                                     const ftnKludge = {};
 
-                                    messageLines.forEach(line => {
+                                    messageLines.forEach((line, index) => {
                                         if (0 === line.length) {
                                             return bodyLines.push('');
                                         }
@@ -867,7 +954,9 @@ class QWKPacketReader extends EventEmitter {
                                                     ftnProperty.ftn_origin = line;
                                                     bodyState = 'trailers';
                                                 } else if (
-                                                    MessageTrailers.Tear.test(line)
+                                                    index === tearLineIndex ||
+                                                    ('trailers' === bodyState &&
+                                                        MessageTrailers.Tear.test(line))
                                                 ) {
                                                     ftnProperty.ftn_tear_line = line;
                                                     bodyState = 'trailers';
@@ -894,6 +983,15 @@ class QWKPacketReader extends EventEmitter {
                                         //  possibly override message ID kludge
                                         qwkKludge['@MSGID'] =
                                             ext['Message-ID'] || qwkKludge['@MSGID'];
+                                        if (!qwkKludge['@MSGID']) {
+                                            delete qwkKludge['@MSGID'];
+                                        }
+
+                                        //  what it answers, likewise (Synchronet writes
+                                        //  In-Reply-To here rather than @REPLY)
+                                        if (ext['In-Reply-To'] && !qwkKludge['@REPLY']) {
+                                            qwkKludge['@REPLY'] = ext['In-Reply-To'];
+                                        }
 
                                         //  WhenWritten contains a ISO-8601-ish timestamp and a Synchronet/SMB style TZ offset:
                                         //  20180101174837-0600  4168
@@ -935,6 +1033,23 @@ class QWKPacketReader extends EventEmitter {
                                         }
                                     }
 
+                                    //
+                                    //  A date that cannot be read is stored as the time
+                                    //  of import, as FTN import does. The UUID is built
+                                    //  from the field as it arrived instead: built from
+                                    //  the time of import it would differ each time the
+                                    //  same message is imported, and built from the
+                                    //  invalid date it would be the same for every such
+                                    //  message (#1314).
+                                    //
+                                    let unparsedTimestamp;
+                                    if (!messageTimestamp.isValid()) {
+                                        unparsedTimestamp =
+                                            currMessage.header.rawTimestamp;
+                                        messageTimestamp = moment();
+                                        useTZKludge = false;
+                                    }
+
                                     const message = new Message({
                                         toUserName: currMessage.toName,
                                         fromUserName: currMessage.fromName,
@@ -943,6 +1058,10 @@ class QWKPacketReader extends EventEmitter {
                                         message: bodyLines.join('\n'),
                                         hashTags: currMessage.hashTags,
                                     });
+
+                                    if (undefined !== unparsedTimestamp) {
+                                        message.unparsedModTimestamp = unparsedTimestamp;
+                                    }
 
                                     //  Indicate this message was imported from a QWK packet
                                     message.meta.System[
@@ -968,16 +1087,32 @@ class QWKPacketReader extends EventEmitter {
                                         }
 
                                         if (ftnProperty.ftn_origin) {
+                                            //  on a line of its own when there is no tear line before it
+                                            if (
+                                                message.message &&
+                                                !/[\r\n]$/.test(message.message)
+                                            ) {
+                                                message.message += '\r\n';
+                                            }
                                             message.message += `${ftnProperty.ftn_origin}\r\n`;
                                         }
                                     }
 
-                                    //  Update the timestamp if we have a valid TZ
+                                    //
+                                    //  The header's date is the writer's own clock time:
+                                    //  @TZ says which zone that was, so the same clock
+                                    //  time is read in that zone (keepLocalTime) rather
+                                    //  than the instant moved into it.
+                                    //
                                     if (useTZKludge && qwkKludge['@TZ']) {
-                                        const tzOffset =
-                                            SMBTZToUTCOffset[qwkKludge['@TZ']];
-                                        if (tzOffset) {
-                                            message.modTimestamp.utcOffset(tzOffset);
+                                        const tzOffset = smbTZToUTCOffsetMinutes(
+                                            qwkKludge['@TZ']
+                                        );
+                                        if (null !== tzOffset) {
+                                            message.modTimestamp.utcOffset(
+                                                tzOffset,
+                                                true
+                                            );
                                         }
                                     }
 
@@ -1033,6 +1168,7 @@ class QWKPacketWriter extends EventEmitter {
             enableAtKludges = true,
             systemDomain = 'enigma-bbs',
             bbsID = 'ENIGMA',
+            systemID = null,
             user = null,
             archiveFormat = 'application/zip',
             forceEncoding = null,
@@ -1047,7 +1183,9 @@ class QWKPacketWriter extends EventEmitter {
             enableHeadersExtension,
             enableAtKludges,
             systemDomain,
-            bbsID,
+            //  QWK-IDs are upper case, in the file names and in the packet
+            bbsID: QWKPacketWriter.normalizeQWKId(bbsID),
+            systemID: QWKPacketWriter.normalizeQWKId(systemID),
             user,
             archiveFormat,
             forceEncoding: forceEncoding ? forceEncoding.toLowerCase() : null,
@@ -1060,6 +1198,10 @@ class QWKPacketWriter extends EventEmitter {
         this.areaTagConfMap = {};
     }
 
+    static normalizeQWKId(id) {
+        return 'string' === typeof id ? id.trim().toUpperCase() : id;
+    }
+
     static get DefaultOptions() {
         return {
             mode: QWKPacketWriter.Modes.User,
@@ -1068,6 +1210,7 @@ class QWKPacketWriter extends EventEmitter {
             enableAtKludges: true,
             systemDomain: 'enigma-bbs',
             bbsID: 'ENIGMA',
+            systemID: null,
             user: null,
             archiveFormat: 'application/zip',
             forceEncoding: null,
@@ -1079,7 +1222,22 @@ class QWKPacketWriter extends EventEmitter {
         return {
             User: 'user', //  creation of a packet for a user (non-network); non-mapped confs allowed
             Network: 'network', //  creation of a packet for QWK network
+            //
+            //  A reply packet (.REP), as a QWK network node sends its hub:
+            //  |bbsID| is the system it is for (the hub), and names both the
+            //  archive (VERT.REP) and the messages file in it (VERT.MSG),
+            //  whose first block is that ID. Each header carries the
+            //  conference number where a .QWK carries the message number;
+            //  there is no CONTROL.DAT, no index and no bulletin. Only areas
+            //  with a configured conference are written. See
+            //  http://wiki.synchro.net/ref:qwk
+            //
+            Reply: 'reply',
         };
+    }
+
+    _isReply() {
+        return QWKPacketWriter.Modes.Reply === this.options.mode;
     }
 
     init() {
@@ -1106,18 +1264,28 @@ class QWKPacketWriter extends EventEmitter {
                     return callback(null);
                 },
                 callback => {
-                    this.messagesStream = fs.createWriteStream(
-                        paths.join(this.workDir, 'messages.dat')
+                    this.messagesStream = this._track(
+                        fs.createWriteStream(
+                            paths.join(
+                                this.workDir,
+                                this._isReply()
+                                    ? `${this.options.bbsID}.MSG`
+                                    : 'messages.dat'
+                            )
+                        )
                     );
 
                     if (this.options.enableHeadersExtension) {
-                        this.headersDatStream = fs.createWriteStream(
-                            paths.join(this.workDir, 'headers.dat')
+                        this.headersDatStream = this._track(
+                            fs.createWriteStream(paths.join(this.workDir, 'headers.dat'))
                         );
                     }
 
-                    //  First block is a space padded ID
-                    const id = `Created with ENiGMA 1/2 BBS v${enigmaVersion} Copyright (c) 2015-2026 Bryan Ashby`;
+                    //  First block is a space padded ID: for a reply packet,
+                    //  that of the system it is for
+                    const id = this._isReply()
+                        ? this.options.bbsID
+                        : `Created with ENiGMA 1/2 BBS v${enigmaVersion} Copyright (c) 2015-2026 Bryan Ashby`;
                     this.messagesStream.write(
                         id.padEnd(QWKMessageBlockSize, ' '),
                         'ascii'
@@ -1161,8 +1329,15 @@ class QWKPacketWriter extends EventEmitter {
         }
     }
 
-    //  true if the message is in the packet, false if it could not be written
-    appendMessage(message) {
+    //
+    //  true if the message is in the packet, false if it could not be written.
+    //
+    //  |replyTo|, for a reply packet: the message this one answers as the
+    //  network knows it -- { messageId, num }, its Message-ID and its number
+    //  in the packet it came in -- for @REPLY, HEADERS.DAT In-Reply-To and the
+    //  header's reply-to number. A local message ID means nothing to the hub.
+    //
+    appendMessage(message, { replyTo = null } = {}) {
         //
         //  Each message has to:
         //  - Append to MESSAGES.DAT
@@ -1204,8 +1379,16 @@ class QWKPacketWriter extends EventEmitter {
                 }
             } else {
                 fullMessageBody += `@MSGID: ${this.makeMessageIdentifier(message)}\n`;
-                fullMessageBody += `@TZ: ${UTCOffsetToSMBTZ[moment().format('Z')]}\n`;
-                //  :TODO: REPLY and REPLYTO
+                if (replyTo && replyTo.messageId) {
+                    fullMessageBody += `@REPLY: ${replyTo.messageId}\n`;
+                }
+                //  the zone of the message's own time, which the header
+                //  carries without one
+                fullMessageBody += `@TZ: ${utcOffsetMinutesToSMBTZ(
+                    message.modTimestamp.utcOffset()
+                )}\n`;
+                //  no @VIA: a message written here goes to the hub directly
+                //  :TODO: REPLYTO
             }
         }
 
@@ -1235,7 +1418,7 @@ class QWKPacketWriter extends EventEmitter {
         const totalBlocks = fullBlocks + 1 + (remainBytes ? 1 : 0);
 
         //  The first block is always a header
-        if (!this._writeMessageHeader(message, totalBlocks)) {
+        if (!this._writeMessageHeader(message, totalBlocks, replyTo)) {
             //  we can't write this message
             return false;
         }
@@ -1246,10 +1429,12 @@ class QWKPacketWriter extends EventEmitter {
             this.messagesStream.write(Buffer.alloc(remainBytes, ' '));
         }
 
-        this._updateIndexTracking(message);
+        if (!this._isReply()) {
+            this._updateIndexTracking(message);
+        }
 
         if (this.options.enableHeadersExtension) {
-            this._appendHeadersExtensionData(message, encoding);
+            this._appendHeadersExtensionData(message, encoding, replyTo);
         }
 
         //  next message starts at this block
@@ -1276,7 +1461,7 @@ class QWKPacketWriter extends EventEmitter {
         encoding = _.get(message.meta, 'FtnKludge.CHRS');
         if (encoding) {
             //  Convert from CHRS to something standard
-            encoding = getEncodingFromCharacterSetIdentifier(encoding);
+            encoding = getExportEncodingFromCharacterSet(encoding, message);
             if (encoding) {
                 return encoding;
             }
@@ -1330,6 +1515,32 @@ class QWKPacketWriter extends EventEmitter {
 
     appendNewFile() {}
 
+    //  every write stream this writer has open
+    _track(ws) {
+        this.openStreams = this.openStreams || new Set();
+        this.openStreams.add(ws);
+        ws.once('close', () => this.openStreams.delete(ws));
+        return ws;
+    }
+
+    //
+    //  For an export that ends before finish(): closes every open stream,
+    //  waiting for the handles to be released, then removes the work
+    //  directory (which Windows will not do with a file still open).
+    //
+    abort(cb) {
+        async.each(
+            Array.from(this.openStreams || []),
+            (ws, next) => destroyWriteStream(ws, next),
+            () => {
+                //  don't wait on the cleanup: temptmp never calls back when a
+                //  delete fails (EBUSY on Windows), which would hang the caller
+                this.temptmp.cleanup();
+                return cb && cb(null);
+            }
+        );
+    }
+
     finish(packetDirectory) {
         async.series(
             [
@@ -1341,6 +1552,9 @@ class QWKPacketWriter extends EventEmitter {
                     return endWriteStream(this.headersDatStream, callback);
                 },
                 callback => {
+                    if (this._isReply()) {
+                        return callback(null); //  nothing for a reader
+                    }
                     return writeOfflineMailBulletins(
                         this.workDir,
                         this.options.bulletins,
@@ -1352,9 +1566,15 @@ class QWKPacketWriter extends EventEmitter {
                     );
                 },
                 callback => {
+                    if (this._isReply()) {
+                        return callback(null); //  no CONTROL.DAT in a .REP
+                    }
                     return this._createControlData(callback);
                 },
                 callback => {
+                    if (this._isReply()) {
+                        return callback(null); //  nor indexes
+                    }
                     return this._createIndexes(callback);
                 },
                 callback => {
@@ -1362,12 +1582,12 @@ class QWKPacketWriter extends EventEmitter {
                 },
             ],
             err => {
-                this.temptmp.cleanup();
-
                 if (err) {
-                    return this.emit('error', err);
+                    //  a failed finish() can leave streams open
+                    return this.abort(() => this.emit('error', err));
                 }
 
+                this.temptmp.cleanup();
                 this.emit('finished');
             }
         );
@@ -1376,18 +1596,22 @@ class QWKPacketWriter extends EventEmitter {
     _getNextAvailPacketFileName(packetDirectory, cb) {
         //
         //  According to http://wiki.synchro.net/ref:qwk filenames should
-        //  start with .QWK -> .QW1 ... .QW9 -> .Q10 ... .Q99
+        //  start with .QWK -> .QW1 ... .QW9 -> .Q10 ... .Q99; a reply packet
+        //  likewise from .REP -> .RE1 ... -> .R10 ...
         //
+        const [first, two, one] = this._isReply()
+            ? ['REP', 'RE', 'R']
+            : ['QWK', 'QW', 'Q'];
         let digits = 0;
         async.doWhilst(
             callback => {
                 let ext;
                 if (0 === digits) {
-                    ext = 'QWK';
+                    ext = first;
                 } else if (digits < 10) {
-                    ext = `QW${digits}`;
+                    ext = `${two}${digits}`;
                 } else if (digits < 100) {
-                    ext = `Q${digits}`;
+                    ext = `${one}${digits}`;
                 } else {
                     return callback(
                         Errors.UnexpectedState(
@@ -1470,7 +1694,7 @@ class QWKPacketWriter extends EventEmitter {
         return QWKMessageStatusCodes.UnreadPublic;
     }
 
-    _writeMessageHeader(message, totalBlocks) {
+    _writeMessageHeader(message, totalBlocks, replyTo = null) {
         const asciiNum = (n, l) => {
             if (isNaN(n)) {
                 return '';
@@ -1499,7 +1723,12 @@ class QWKPacketWriter extends EventEmitter {
 
         const header = Buffer.alloc(QWKMessageBlockSize, ' ');
         header.write(this._qwkMessageStatus(message), 0, 1, 'ascii');
-        header.write(asciiNum(message.messageId), 1, 'ascii');
+        //  a reply packet carries the conference here, a .QWK the message
+        header.write(
+            asciiNum(this._isReply() ? conferenceNumber : message.messageId, 7),
+            1,
+            'ascii'
+        );
         header.write(
             message.modTimestamp.format(QWKHeaderTimestampFormat),
             8,
@@ -1510,7 +1739,15 @@ class QWKPacketWriter extends EventEmitter {
         header.write(message.fromUserName.substr(0, 25), 46, 'ascii');
         header.write(message.subject.substr(0, 25), 71, 'ascii');
         header.write(' '.repeat(12), 96, 'ascii'); //  we don't use the password field
-        header.write(asciiNum(message.replyToMsgId), 108, 'ascii');
+        //  the number the network gave the message answered, for a reply
+        //  packet; a local ID would point the hub at some other message
+        header.write(
+            this._isReply()
+                ? asciiNum(_.get(replyTo, 'num') || 0, 8)
+                : asciiNum(message.replyToMsgId),
+            108,
+            'ascii'
+        );
         header.write(asciiTotalBlocks, 116, 'ascii');
         header.writeUInt8(QWKMessageActiveStatus.Active, 122);
         header.writeUInt16LE(conferenceNumber, 123);
@@ -1520,6 +1757,11 @@ class QWKPacketWriter extends EventEmitter {
         this.messagesStream.write(header);
 
         return true;
+    }
+
+    _exportedFrom(message) {
+        const id = this.options.systemID || (this._isReply() ? null : this.options.bbsID);
+        return id ? `${id} ${message.areaTag} ${message.messageId}` : undefined;
     }
 
     _getMessageConferenceNumberByAreaTag(areaTag) {
@@ -1550,8 +1792,8 @@ class QWKPacketWriter extends EventEmitter {
             return getMessageAreaByTag(areaTag);
         });
 
-        const controlStream = fs.createWriteStream(
-            paths.join(this.workDir, 'control.dat')
+        const controlStream = this._track(
+            fs.createWriteStream(paths.join(this.workDir, 'control.dat'))
         );
         controlStream.setDefaultEncoding('ascii');
 
@@ -1616,8 +1858,8 @@ class QWKPacketWriter extends EventEmitter {
                         return callback(null);
                     }
 
-                    const indexStream = fs.createWriteStream(
-                        paths.join(this.workDir, 'personal.ndx')
+                    const indexStream = this._track(
+                        fs.createWriteStream(paths.join(this.workDir, 'personal.ndx'))
                     );
                     this.personalIndex.forEach(offset =>
                         appendIndexData(indexStream, offset)
@@ -1631,8 +1873,8 @@ class QWKPacketWriter extends EventEmitter {
                         return callback(null);
                     }
 
-                    const indexStream = fs.createWriteStream(
-                        paths.join(this.workDir, '000.ndx')
+                    const indexStream = this._track(
+                        fs.createWriteStream(paths.join(this.workDir, '000.ndx'))
                     );
                     this.inboxIndex.forEach(offset =>
                         appendIndexData(indexStream, offset)
@@ -1648,10 +1890,12 @@ class QWKPacketWriter extends EventEmitter {
                             const offsets = this.publicIndex.get(areaTag);
                             const conferenceNumber =
                                 this._getMessageConferenceNumberByAreaTag(areaTag);
-                            const indexStream = fs.createWriteStream(
-                                paths.join(
-                                    this.workDir,
-                                    `${conferenceNumber.toString().padStart(4, '0')}.ndx`
+                            const indexStream = this._track(
+                                fs.createWriteStream(
+                                    paths.join(
+                                        this.workDir,
+                                        `${conferenceNumber.toString().padStart(4, '0')}.ndx`
+                                    )
                                 )
                             );
                             offsets.forEach(offset =>
@@ -1674,11 +1918,11 @@ class QWKPacketWriter extends EventEmitter {
 
     _makeSynchronetTimestamp(ts) {
         const syncTimestamp = ts.format('YYYYMMDDHHmmssZZ');
-        const syncTZ = UTCOffsetToSMBTZ[ts.format('Z')] || '0000'; //  :TODO: what if we don't have a map?
+        const syncTZ = utcOffsetMinutesToSMBTZ(ts.utcOffset());
         return `${syncTimestamp} ${syncTZ}`;
     }
 
-    _appendHeadersExtensionData(message, encoding) {
+    _appendHeadersExtensionData(message, encoding, replyTo = null) {
         const messageData = {
             //  Synchronet style
             Utf8: 'utf8' === encoding ? 'true' : 'false',
@@ -1686,7 +1930,9 @@ class QWKPacketWriter extends EventEmitter {
 
             WhenWritten: this._makeSynchronetTimestamp(message.modTimestamp),
             // WhenImported    : '',   //  :TODO: only if we have a imported time from another external system?
-            ExportedFrom: `${this.options.systemID} ${message.areaTag} ${message.messageId}`,
+            //  this system's QWK-ID, if known: bbsID is that of the
+            //  system a reply packet is for
+            ExportedFrom: this._exportedFrom(message),
             Sender: message.fromUserName,
 
             //  :TODO: if exporting for QWK-Net style/etc.
@@ -1706,10 +1952,15 @@ class QWKPacketWriter extends EventEmitter {
             //  :TODO: Only set if not imported:
             Tags: message.hashTags.join(' '),
 
-            //  :TODO: Needs tested with Sync/etc.; Sync wants Conference *numbers*
+            //  Synchronet wants the conference *number*, and a reply packet
+            //  has nothing else to go by
+            //  :TODO: Needs tested with Sync/etc. for .QWK too
             Conference: message.isPrivate()
                 ? '0'
-                : getMessageConfTagByAreaTag(message.areaTag),
+                : this._isReply()
+                  ? String(this._getMessageConferenceNumberByAreaTag(message.areaTag))
+                  : getMessageConfTagByAreaTag(message.areaTag),
+            'In-Reply-To': _.get(replyTo, 'messageId'),
 
             //  ENiGMA Headers
             MessageUUID: message.messageUuid,
@@ -1764,6 +2015,8 @@ class QWKPacketWriter extends EventEmitter {
 
 module.exports = {
     buildConferenceMap,
+    smbTZToUTCOffsetMinutes,
+    utcOffsetMinutesToSMBTZ,
     QWKPacketReader,
     QWKPacketWriter,
 };

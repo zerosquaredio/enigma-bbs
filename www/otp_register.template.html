@@ -5,14 +5,15 @@
         <title>Enable 2FA/OTP — ENiGMA½ BBS</title>
         <meta name="description" content="Enable 2-Factor Authentication via One-Time-Password">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <meta name="referrer" content="no-referrer">
     </head>
 	<body>
         <p>
             Your OTP secret:<br>
-            <b>%SECRET%</b>
+            <b>%SECRET_BASE32%</b>
         </p>
         <script>
-            if('googleAuth' == '%OTP_TYPE%') {
+            if('%QR_IMG_DATA%' != '') {
                 document.write('QR Code:<br>');
                 document.write('<img src="%QR_IMG_DATA%"/>');
             }

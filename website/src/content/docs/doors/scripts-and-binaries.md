@@ -23,7 +23,7 @@ The `abracadabra` `config` block supports the following fields:
 | `name` | Yes | Used as a key for tracking the number of clients using this door. |
 | `dropFileType` | No | Type of drop file to generate. See [Drop File Types](index.md#drop-file-types). Can be omitted or `none`. |
 | `cmd` | Yes | Path to the executable to launch. |
-| `args` | No | Array of arguments to pass to `cmd`. See [Argument Variables](#argument-variables) below. |
+| `args` | No | Array of arguments to pass to `cmd`. See [Argument Variables](#argument-variables) below. Arguments are logged only at `trace`; see [Log Levels](../troubleshooting/monitoring-logs.md#log-levels). |
 | `preCmd` | No | Path to a pre-command executable or script. Executes before `cmd`. |
 | `preCmdArgs` | No | Arguments to pass to `preCmd`. See [Argument Variables](#argument-variables) below. |
 | `cwd` | No | Working directory for `cmd`. Defaults to the directory containing `cmd`. |
@@ -123,6 +123,8 @@ The following variables can be used in `args` and `preCmdArgs`:
 | `{cwd}` | Working directory | `/home/enigma/doors/foo/` |
 | `{termHeight}` | Terminal height | `25` |
 | `{termWidth}` | Terminal width | `80` |
+
+If the door program reads command line options, put `--` before `{userName}` when it supports that, since a `users.usernamePattern` of your own may allow a name that starts with `-`.
 
 ```hjson
 args: [

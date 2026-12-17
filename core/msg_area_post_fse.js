@@ -6,6 +6,7 @@ const persistMessage = require('./message_area.js').persistMessage;
 const UserProps = require('./user_property.js');
 const { hasMessageConfAndAreaWrite } = require('./message_area.js');
 const { AddressFlavor } = require('./message_const.js');
+const Message = require('./message.js');
 
 const async = require('async');
 
@@ -28,6 +29,9 @@ exports.getModule = class AreaPostFSEModule extends FullScreenEditorModule {
             var msg;
             async.series(
                 [
+                    function validateHeader(callback) {
+                        return self.validateHeaderForSave(callback);
+                    },
                     function getMessageObject(callback) {
                         self.getMessage(function gotMsg(err, msgObj) {
                             msg = msgObj;
@@ -42,6 +46,12 @@ exports.getModule = class AreaPostFSEModule extends FullScreenEditorModule {
                     },
                 ],
                 function complete(err) {
+                    if (err && err.headerRefused) {
+                        //  header field refused: the editor stays open and the
+                        //  field shows the message
+                        return cb(null);
+                    }
+
                     if (err) {
                         const errMsgView = self.viewControllers.header.getView(
                             MciViewIds.header.errorMsg
@@ -56,7 +66,11 @@ exports.getModule = class AreaPostFSEModule extends FullScreenEditorModule {
                     self.client.log.info(
                         {
                             to: msg.toUserName,
-                            subject: msg.subject,
+                            //  no subject for private mail: a NetMail to a
+                            //  robot (AreaFix, ...) carries its password there
+                            subject: Message.isPrivateAreaTag(msg.areaTag)
+                                ? undefined
+                                : msg.subject,
                             uuid: msg.messageUuid,
                         },
                         `User "${self.client.user.username}" posted message to "${msg.toUserName}" (${msg.areaTag})`

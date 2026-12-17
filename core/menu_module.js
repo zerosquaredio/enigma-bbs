@@ -17,6 +17,7 @@ const ScreenCover = require('./screen_cover.js');
 const { Errors, ErrorReasons } = require('../core/enig_error.js');
 const { getPredefinedMCIValue } = require('../core/predefined_mci.js');
 const EnigAssert = require('./enigma_assert');
+const { stripTerminalControls, stripRowFields } = require('./string_util.js');
 
 //  deps
 const async = require('async');
@@ -1033,9 +1034,19 @@ exports.MenuModule = class MenuModule extends PluginModule {
 
         if (Buffer.isBuffer(nameOrData)) {
             const data = iconvDecode(nameOrData, options.encoding || 'cp437');
+            //  same shape as displayThemedAsset(): callers place a pause or
+            //  prompt at |height| + 1, and NaN there means row 1, over the art
             return theme.displayPreparedArt(options, { data }, (err, artData) => {
                 if (cb) {
-                    return cb(err, artData);
+                    return cb(
+                        err,
+                        err
+                            ? null
+                            : {
+                                  mciMap: artData.mciMap,
+                                  height: artData.extraInfo.height,
+                              }
+                    );
                 }
             });
         }
@@ -1127,7 +1138,9 @@ exports.MenuModule = class MenuModule extends PluginModule {
         if (statusView) {
             statusView.setText(text);
         } else {
-            this.client.term.write(`\n${text}\n`);
+            //  an outcome can name what came from elsewhere (a packet's
+            //  conference tags): colour and line breaks only
+            this.client.term.write(`\n${stripTerminalControls(text)}\n`);
         }
     }
 
@@ -1458,10 +1471,33 @@ exports.MenuModule = class MenuModule extends PluginModule {
         const views = this.getCustomViewsWithFilter(formName, startId, options);
         let drawn = 0;
 
+        //  A view cleans its text, but only once it is formatted: the fields
+        //  (subjects, names) are cleaned first, so a sequence begun in one
+        //  cannot take the format's own text up to the next with it. For a
+        //  multi-line view they are cleaned as it cleans text, keeping their
+        //  line breaks.
+        let rowFields;
+        let multiLineFields;
+        const fieldsFor = view => {
+            if (view instanceof MultiLineEditTextView) {
+                if (undefined === multiLineFields) {
+                    //  the options depend on the client only
+                    multiLineFields = stripRowFields(fmtObj, this.client, {
+                        multiLine: view._terminalControlOptions(),
+                    });
+                }
+                return multiLineFields;
+            }
+            if (undefined === rowFields) {
+                rowFields = stripRowFields(fmtObj, this.client, { lineSpaces: false });
+            }
+            return rowFields;
+        };
+
         views.forEach(view => {
             const format = view.infoFormat;
             //  measured with the client the view renders it with
-            const text = stringFormat(format, fmtObj, { client: this.client });
+            const text = stringFormat(format, fieldsFor(view), { client: this.client });
 
             if (options.skipUnchanged && MenuModule.canSkipUnchangedText(view)) {
                 //  getData() is the text as setText() leaves it -- predefined

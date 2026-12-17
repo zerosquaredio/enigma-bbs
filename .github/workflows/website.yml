@@ -11,6 +11,10 @@ on:
     paths:
       - 'website/**'
       - 'core/rest/**'
+      #  The release and upgrade notes pages are built from these.
+      - 'WHATSNEW.md'
+      - 'WHATSNEW-ARCHIVE.md'
+      - 'UPGRADE.md'
       - '.github/workflows/website.yml'
 
   workflow_dispatch:

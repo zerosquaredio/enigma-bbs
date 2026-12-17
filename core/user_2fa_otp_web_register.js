@@ -12,12 +12,18 @@ const {
     getTokenInfo,
     WellKnownTokenTypes,
 } = require('./user_temp_token.js');
-const { prepareOTP, createBackupCodes, otpFromType } = require('./user_2fa_otp.js');
+const {
+    prepareOTP,
+    createBackupCodes,
+    otpFromType,
+    totpTimeStepOf,
+    hotpCounterOf,
+} = require('./user_2fa_otp.js');
 const { sendMail } = require('./email.js');
 const UserProps = require('./user_property.js');
 const Log = require('./logger.js').log;
 const { getConnectionByUserId } = require('./client_connections.js');
-const { buildUrl } = require('./web_util');
+const { buildUrl, getRequestQuery } = require('./web_util');
 const { readTextBody, isTooLarge } = require('./http_body');
 
 //  Form posts here carry a few short fields; anything larger is refused
@@ -27,7 +33,6 @@ const MaxFormBodyBytes = 32 * 1024;
 const async = require('async');
 const fs = require('fs-extra');
 const _ = require('lodash');
-const url = require('url');
 const querystring = require('querystring');
 
 function getWebServer() {
@@ -113,8 +118,14 @@ module.exports = class User2FA_OTPWebRegister {
                                 'Failed sending 2FA/OTP register email'
                             );
                         } else {
+                            //  not all of |info|: with some transports it
+                            //  carries the message, link and token included
                             Log.info(
-                                { info },
+                                {
+                                    userId: user.userId,
+                                    messageId: info && info.messageId,
+                                    response: info && info.response,
+                                },
                                 'Successfully sent 2FA/OTP register email'
                             );
                         }
@@ -144,9 +155,9 @@ module.exports = class User2FA_OTPWebRegister {
             return;
         }
 
-        const urlParts = url.parse(req.url, true);
-        const token = urlParts.query && urlParts.query.token;
-        const otpType = urlParts.query && urlParts.query.otpType;
+        const query = getRequestQuery(req.url);
+        const token = query.token;
+        const otpType = query.otpType;
 
         if (!token || !otpType) {
             return User2FA_OTPWebRegister.accessDenied(webServer, resp);
@@ -193,6 +204,7 @@ module.exports = class User2FA_OTPWebRegister {
                             .replace(/%OTP_TYPE%/g, otpType)
                             .replace(/%POST_URL%/g, postUrl)
                             .replace(/%QR_IMG_DATA%/g, otpInfo.qr || '')
+                            .replace(/%SECRET_BASE32%/g, otpInfo.secretForApp)
                             .replace(/%SECRET%/g, otpInfo.secret);
                         return next(null, finalPage);
                     },
@@ -243,8 +255,14 @@ module.exports = class User2FA_OTPWebRegister {
                 return badRequest();
             }
 
-            const valid = otp.verify({ token: formData.otp, secret: formData.secret });
-            if (!valid) {
+            //
+            //  A time-based code: its time step; a counter-based (HOTP) one:
+            //  its counter, from 0 (a new secret) through the look-ahead.
+            //  Stored with the secret below.
+            //
+            const step = totpTimeStepOf(otp, formData.otp, formData.secret);
+            const counter = hotpCounterOf(otp, formData.otp, formData.secret, 0);
+            if (null === step && null === counter) {
                 return User2FA_OTPWebRegister.accessDenied(webServer, resp);
             }
 
@@ -261,6 +279,18 @@ module.exports = class User2FA_OTPWebRegister {
                     [UserProps.AuthFactor2OTPBackupCodes]: JSON.stringify(backupCodes),
                 };
 
+                //
+                //  The code just confirmed is used: it cannot also log in
+                //  within its 30 seconds (#1346). Stored outright, not
+                //  claimed: the secret is new, so a step kept for the old
+                //  one (re-enrolling) means nothing any more.
+                //
+                if (null !== step) {
+                    props[UserProps.AuthFactor2OTPLastStep] = String(step);
+                } else {
+                    props[UserProps.AuthFactor2OTPCounter] = String(counter + 1);
+                }
+
                 tokenInfo.user.persistProperties(props, err => {
                     if (err) {
                         return webServer.instance.respondWithError(
@@ -270,6 +300,13 @@ module.exports = class User2FA_OTPWebRegister {
                             'Internal Server Error'
                         );
                     }
+
+                    //  what was kept for an earlier secret of the other kind goes
+                    tokenInfo.user.removeProperty(
+                        null === step
+                            ? UserProps.AuthFactor2OTPLastStep
+                            : UserProps.AuthFactor2OTPCounter
+                    );
 
                     //
                     //  User may be online still - find account & update it if so
@@ -286,7 +323,8 @@ module.exports = class User2FA_OTPWebRegister {
                     deleteToken(formData.token, err => {
                         if (err) {
                             Log.error(
-                                { error: err.message, token: formData.token },
+                                //  not the token itself: it is still good
+                                { error: err.message, userId: tokenInfo.user.userId },
                                 'Failed to delete temporary token'
                             );
                         }

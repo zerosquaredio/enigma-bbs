@@ -34,7 +34,9 @@ exports.getThemeArt = getThemeArt;
 exports.getAvailableThemes = getAvailableThemes;
 exports.getMenuNames = getMenuNames;
 exports.getRandomTheme = getRandomTheme;
+exports.getPreLoginThemeId = getPreLoginThemeId;
 exports.setClientTheme = setClientTheme;
+exports.getUserThemeHelpers = getUserThemeHelpers;
 exports.getThemeEmulation = getThemeEmulation;
 exports.getThemeEmulationById = getThemeEmulationById;
 exports.getSessionEmulation = getSessionEmulation;
@@ -730,10 +732,30 @@ function getRandomTheme(emulation) {
     }
 }
 
+//
+//  The theme |client| gets before there is a user: theme.preLogin for its
+//  session's emulation, or with "*" a random theme of that emulation (''
+//  when there is none). See LoginServerModule.prepareClient().
+//
+function getPreLoginThemeId(client) {
+    const emulation = getSessionEmulation(client);
+    const preLoginTheme = getThemeSetting(emulation, 'preLogin');
+    if ('*' === preLoginTheme) {
+        return getRandomTheme(emulation) || '';
+    }
+    return preLoginTheme;
+}
+
 //  once per emulation per process: it is a configuration gap, not an event
 const warnedNoThemeEmulations = new Set();
 
-function setClientTheme(client, themeId) {
+//
+//  The theme a session of |client| is given for |themeId| -- in practice
+//  the user's saved theme -- as setClientTheme() applies it:
+//  { setThemeId, msg, noThemeForEmulation }. Nothing is
+//  changed and nothing logged.
+//
+function resolveClientThemeId(client, themeId) {
     const availThemes = getAvailableThemes();
     const emulation = getSessionEmulation(client);
 
@@ -744,6 +766,52 @@ function setClientTheme(client, themeId) {
     //
     let requestedThemeId = themeId;
     if (!isThemeCompatible(themeId, emulation)) {
+        requestedThemeId = undefined;
+    }
+
+    const compatible = id => availThemes.has(id) && isThemeCompatible(id, emulation);
+
+    const defaultThemeId = getThemeSetting(emulation, 'default');
+    if (compatible(requestedThemeId)) {
+        return { setThemeId: requestedThemeId, msg: 'Set client theme' };
+    }
+    if (compatible(defaultThemeId)) {
+        return {
+            setThemeId: defaultThemeId,
+            msg: 'Failed setting theme by supplied ID; Using default',
+        };
+    }
+    if (getThemeIdsForEmulation(emulation).length > 0) {
+        return {
+            setThemeId: getThemeIdsForEmulation(emulation)[0],
+            msg: 'Failed setting theme by system default ID; Using the first one we can find',
+        };
+    }
+
+    //
+    //  No theme at all for this emulation. Never leave the session
+    //  without one: fall back exactly as before emulations existed.
+    //
+    const config = Config();
+    if (availThemes.has(config.theme.default)) {
+        return {
+            setThemeId: config.theme.default,
+            msg: 'Failed setting theme by supplied ID; Using default',
+            noThemeForEmulation: true,
+        };
+    }
+    return {
+        setThemeId: availThemes.keys().next().value,
+        msg: 'Failed setting theme by system default ID; Using the first one we can find',
+        noThemeForEmulation: true,
+    };
+}
+
+function setClientTheme(client, themeId) {
+    const availThemes = getAvailableThemes();
+    const emulation = getSessionEmulation(client);
+
+    if (!isThemeCompatible(themeId, emulation)) {
         client.log.debug(
             {
                 requestedThemeId: themeId,
@@ -752,49 +820,26 @@ function setClientTheme(client, themeId) {
             },
             'Theme is not for this terminal emulation; using the emulation default'
         );
-        requestedThemeId = undefined;
     }
 
-    const compatible = id => availThemes.has(id) && isThemeCompatible(id, emulation);
+    const { setThemeId, msg, noThemeForEmulation } = resolveClientThemeId(
+        client,
+        themeId
+    );
 
-    let msg;
-    let setThemeId;
-    const defaultThemeId = getThemeSetting(emulation, 'default');
-    if (compatible(requestedThemeId)) {
-        msg = 'Set client theme';
-        setThemeId = requestedThemeId;
-    } else if (compatible(defaultThemeId)) {
-        msg = 'Failed setting theme by supplied ID; Using default';
-        setThemeId = defaultThemeId;
-    } else if (getThemeIdsForEmulation(emulation).length > 0) {
-        msg =
-            'Failed setting theme by system default ID; Using the first one we can find';
-        setThemeId = getThemeIdsForEmulation(emulation)[0];
-    } else {
-        //
-        //  No theme at all for this emulation. Never leave the session
-        //  without one: fall back exactly as before emulations existed.
-        //  (With no themes whatsoever there is nothing to warn about here;
-        //  that fails below as it always has.)
-        //
-        if (availThemes.size > 0 && !warnedNoThemeEmulations.has(emulation)) {
-            warnedNoThemeEmulations.add(emulation);
-            //  the logger as it is now, not as it was when this file loaded
-            require('./logger.js').log.warn(
-                { emulation },
-                'No theme is available for this terminal emulation; using the default theme'
-            );
-        }
-
-        const config = Config();
-        if (availThemes.has(config.theme.default)) {
-            msg = 'Failed setting theme by supplied ID; Using default';
-            setThemeId = config.theme.default;
-        } else {
-            msg =
-                'Failed setting theme by system default ID; Using the first one we can find';
-            setThemeId = availThemes.keys().next().value;
-        }
+    //  (With no themes whatsoever there is nothing to warn about here; that
+    //  fails below as it always has.)
+    if (
+        noThemeForEmulation &&
+        availThemes.size > 0 &&
+        !warnedNoThemeEmulations.has(emulation)
+    ) {
+        warnedNoThemeEmulations.add(emulation);
+        //  the logger as it is now, not as it was when this file loaded
+        require('./logger.js').log.warn(
+            { emulation },
+            'No theme is available for this terminal emulation; using the default theme'
+        );
     }
 
     client.currentTheme = availThemes.get(setThemeId);
@@ -805,6 +850,26 @@ function setClientTheme(client, themeId) {
 }
 
 //
+//  The helpers (getDateTimeFormat() and the rest) of the theme the user on
+//  |client| has, or is about to be given: the one setClientTheme() applies
+//  for their saved theme. Undefined before ThemeManager.create() has run.
+//
+//  For work done during a login, before applyLogin() gives the client that
+//  theme -- an achievement earned by the login stats (#1326) -- when the
+//  client is still on the pre-login theme, or on none at all (SSH). Once the
+//  login is applied it is the client's own theme, |client.currentTheme|.
+//
+function getUserThemeHelpers(client) {
+    if (!themeManagerReady() || 0 === getAvailableThemes().size) {
+        return undefined;
+    }
+    const themeId = _.get(client, ['user', 'properties', UserProps.ThemeId]);
+    const { setThemeId } = resolveClientThemeId(client, themeId);
+    const themeConfig = getAvailableThemes().get(setThemeId);
+    return themeConfig ? _.get(themeConfig.get(), 'helpers') : undefined;
+}
+
+//
 //  The theme id that art for |client| is looked up under, before the default
 //  theme and the general art directory. Undefined if there is none.
 //
@@ -812,10 +877,12 @@ function setClientTheme(client, themeId) {
 //  theme suits the session's emulation -- which on an ANSI-only board is
 //  always, including an id that names no theme (looked up, missed, and the
 //  default theme used, as before). Reading |client.currentTheme| instead
-//  would change two things on such a board: art for a disabled or broken
-//  theme still in a user's profile comes from that theme's directory today,
-//  and the "already logged in" screen shows art from the theme of the user
-//  who tried to log in. Neither is touched here.
+//  would change that on such a board: art for a disabled or broken theme
+//  still in a user's profile comes from that theme's directory today, and
+//  that is not touched here. (A login refused as already logged in leaves
+//  the caller nobody, with the theme id from before it, so its screen's art
+//  is that theme's, not the refused user's; see resetLogin() in
+//  core/user_login.js, #1252.)
 //
 //  Only when the property names a theme of another emulation -- the session
 //  was given its emulation's default instead (see setClientTheme()) -- does
@@ -1023,6 +1090,7 @@ function displayPreparedArt(options, artInfo, cb) {
         trailingLF: options.trailingLF,
         startRow: options.startRow,
         baudRate: options.baudRate,
+        beforeDisplay: options.beforeDisplay,
     };
     if (artInfo.native) {
         //  native art (.seq, .ata): see art.display()
@@ -1063,10 +1131,11 @@ function displayThemeArt(options, cb) {
                     !artInfo.rip
                 ) {
                     AnsiPrep(artInfo.data, options.ansiPrepOptions, (err, prepped) => {
+                        //  art that could not be prepared is shown as it is
                         if (!err && prepped) {
                             artInfo.data = prepped;
-                            return callback(null, artInfo);
                         }
+                        return callback(null, artInfo);
                     });
                 } else {
                     return callback(null, artInfo);

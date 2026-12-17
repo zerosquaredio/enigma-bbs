@@ -189,6 +189,9 @@ class BinkpSession extends EventEmitter {
         this._useND = false;
         this._useGZ = false;
         this._useEXTCMD = false;
+        //  Set by an NZ on M_GET: compression stays off for the session,
+        //  whatever OPT the remote sends after it (#1261).
+        this._nzForced = false;
 
         // Transfer state
         this._sendQueue = []; // { name, path, size, timestamp, disposition }
@@ -568,7 +571,10 @@ class BinkpSession extends EventEmitter {
     _onTransferCommand(cmd, arg) {
         switch (cmd) {
             case Commands.M_NUL:
-                return; // informational only in transfer phase
+                //  Mostly informational here, but a late "OPT ..." still
+                //  counts: clrghouz confirms its options after M_OK. See
+                //  _applyRemoteOpts().
+                return this._onNul(arg);
             case Commands.M_FILE:
                 return this._onFile(arg);
             case Commands.M_GOT:
@@ -600,8 +606,20 @@ class BinkpSession extends EventEmitter {
 
         if (keyword !== 'OPT') {
             if ('VER' === keyword) {
+                //  The first VER naming a binkp version is kept, as the first
+                //  M_ADR is (_onAdr): it decides whether another batch
+                //  follows, and a later one must not change that mid-session
+                //  (#1261). One without a version says nothing, and does not
+                //  stop a later one from being read.
                 //  e.g. "binkd/1.1a-115/Linux binkp/1.1"
                 const m = /binkp\/(\d+)\.(\d+)/i.exec(value);
+                if (m && this._remoteVer) {
+                    Log.debug(
+                        { ver: value, kept: this._remoteVer },
+                        '[BinkP] Ignoring a repeated VER'
+                    );
+                    return;
+                }
                 if (m) {
                     this._remoteVer = {
                         major: parseInt(m[1], 10),
@@ -623,6 +641,11 @@ class BinkpSession extends EventEmitter {
             } else {
                 this._remoteOpts.add(token);
             }
+        }
+
+        //  Options confirmed after M_OK (see _applyRemoteOpts)
+        if (this._opts.role === 'originating' && 'P_NULL' !== this._authState) {
+            this._applyRemoteOpts();
         }
     }
 
@@ -779,6 +802,28 @@ class BinkpSession extends EventEmitter {
         }
 
         // Answering side confirms opts in M_NUL before M_OK; pick up what they confirmed
+        this._applyRemoteOpts();
+
+        this.emit('authenticated', isSecure, this._authAddresses.slice());
+        this._enterTransfer();
+    }
+
+    //
+    //  Apply the options the answering side has confirmed so far. binkd sends
+    //  its M_NUL OPT before M_OK, but not every mailer does: clrghouz sends
+    //  "OPT NR MB EXTCMD ... GZ" *after* M_OK. Options confirmed before M_OK
+    //  are applied from _onOk(); any confirmed afterwards are applied from
+    //  _onNul() as they arrive, so a GZ token on the M_FILE that follows is
+    //  honoured. Without that the compressed stream was taken for the plain
+    //  file and the session waited for bytes that never came, until timeout.
+    //
+    //  Known gap (#1261): a file we have already started to send when a late
+    //  OPT arrives -- usually our first -- goes out as it was offered, in
+    //  plain mode at offset 0, without the NR or GZ the OPT asks for. That
+    //  is valid binkp and the remote takes it; waiting for a late OPT before
+    //  the first send would delay every session with a peer that sends none.
+    //
+    _applyRemoteOpts() {
         if (this._remoteOpts.has(Opts.NR)) {
             this._useNR = true;
         }
@@ -787,13 +832,12 @@ class BinkpSession extends EventEmitter {
         }
         if (this._remoteOpts.has(Opts.EXTCMD)) {
             this._useEXTCMD = true;
-            if (this._remoteOpts.has(Opts.GZ) && this._gzAllowed()) {
+            //  Not after an NZ: the remote asked us to stop compressing, and
+            //  an OPT repeating GZ later does not take that back.
+            if (this._remoteOpts.has(Opts.GZ) && this._gzAllowed() && !this._nzForced) {
                 this._useGZ = true;
             }
         }
-
-        this.emit('authenticated', isSecure, this._authAddresses.slice());
-        this._enterTransfer();
     }
 
     _onRemoteErr(arg) {
@@ -1041,6 +1085,7 @@ class BinkpSession extends EventEmitter {
                 Log.info({ name }, '[BinkP] Remote asked for uncompressed transfer (NZ)');
             }
             this._useGZ = false;
+            this._nzForced = true;
             if (this._currentSend) {
                 this._currentSend.useGZ = false;
             }

@@ -2,11 +2,11 @@
 title: Raspberry Pi
 description: "Set up a Raspberry Pi for ENiGMA½, from Raspberry Pi OS Lite through to the install script."
 sidebar:
-    order: 5
+    order: 7
 ---
 
 All Raspberry Pi models work great with ENiGMA½! Keep in mind compiling the dependencies with
-`npm install` will take some time and *may* appear to hang. It's still working - just be patient and let it
+`npm ci` will take some time and *may* appear to hang. It's still working - just be patient and let it
 complete.
 
 ## Basic Instructions
@@ -20,7 +20,7 @@ complete.
 
 3. Update & upgrade all packages: `sudo apt-get update && sudo apt-get upgrade`
 
-4. Install required packages: `sudo apt install git lrzsz p7zip-full`
+4. Install required packages: `sudo apt install git lrzsz p7zip-full build-essential`
 
 5. Follow the [installation instructions](install-script.md) to install ENiGMA½.
 

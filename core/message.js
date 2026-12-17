@@ -15,11 +15,19 @@ const { getQuotePrefixFromName } = require('./mail_util');
 const {
     isAnsi,
     isFormattedLine,
+    formattedLineKind,
     splitTextAtTerms,
     renderSubstr,
+    renderCrop,
+    renderStringLength,
+    stripAnsiControlCodes,
+    stripTerminalControls,
 } = require('./string_util.js');
 
 const ansiPrep = require('./ansi_prep.js');
+
+//  message bodies are measured as controlCodesToAnsi() draws them
+const BODY_MEASURE = { dialect: 'body' };
 
 //  deps
 const async = require('async');
@@ -53,6 +61,98 @@ const MESSAGE_SELECTABLE_COLUMNS = [
     'modified_timestamp',
     'view_count',
 ];
+
+//  FTS-0004: a tear line is "---" at the start of a line, optionally
+//  followed by a space and text; the origin line follows it.
+const TearLineRe = /^---(?:[ \t].*)?$/;
+const BareTearLineRe = /^---[ \t]*$/;
+const OriginLineRe = /^ {1,2}\* Origin: /;
+
+//  blank, or only the DOS end of file (SUB, ^Z) some software leaves at the
+//  end, or the NUL that ends an FTN packet message
+function isBlankTrailerLine(line) {
+    return 0 === line.replace(/[\x00\x1a]/g, '').trim().length; //  eslint-disable-line no-control-regex
+}
+
+//
+//  The trailer at the end of a message: its tear line and origin line.
+//
+//  A tear line only counts as one with nothing after it but blank lines, an
+//  origin line, SEEN-BY or kludge lines, or (after a bare "---") a single
+//  tagline starting with a space, such as the one Synchronet adds to QWK mail.
+//  A "---" or "--- text" line anywhere else (a divider, a markdown rule) is
+//  part of the message.
+//
+//  |lines| is the message as an array of lines, without their line ends.
+//  Returns { tearLineIndex, taglineIndex, originIndex, trailerIndex }: the
+//  index of the tear line (-1 if none), of the tagline that follows a bare
+//  tear line (-1 if none), of the first origin line after the tear line, or
+//  at the end when there is no tear line (-1 if none), and where the trailer
+//  starts: the tear line, else that origin line, else -1.
+//
+function findTrailerLines(lines) {
+    const plain = line => stripAnsiControlCodes(line, { all: true });
+    const isTrailerLine = line =>
+        line.startsWith('\x01') || //  kludge
+        isBlankTrailerLine(plain(line)) ||
+        plain(line).startsWith('SEEN-BY:');
+
+    let i = lines.length - 1;
+    let originIndex = -1;
+    while (i >= 0) {
+        const line = lines[i];
+        if (OriginLineRe.test(plain(line))) {
+            originIndex = i;
+        } else if (!isTrailerLine(line)) {
+            break;
+        }
+        --i;
+    }
+
+    let tearLineIndex = -1;
+    let taglineIndex = -1;
+    if (i >= 0 && TearLineRe.test(lines[i])) {
+        tearLineIndex = i;
+    } else if (
+        i >= 1 &&
+        /^\s\S/.test(plain(lines[i])) &&
+        BareTearLineRe.test(lines[i - 1])
+    ) {
+        tearLineIndex = i - 1; //  bare tear line and a tagline
+        taglineIndex = i;
+    }
+
+    return {
+        tearLineIndex,
+        taglineIndex,
+        originIndex,
+        trailerIndex: tearLineIndex > -1 ? tearLineIndex : originIndex,
+    };
+}
+
+//
+//  findTrailerLines() for a message as one string.
+//
+//  Returns { tearLinePos, trailerPos }: where the tear line starts (-1 if
+//  none), and where the trailer starts: the tear line, else an origin line
+//  with no tear line, else -1.
+//
+function findTrailer(input) {
+    //  [ { text, index } ], split at CR LF, CR or LF
+    const lines = [];
+    const lineTermRe = /\r\n|\r|\n/g;
+    let start = 0;
+    let m;
+    while ((m = lineTermRe.exec(input)) !== null) {
+        lines.push({ text: input.slice(start, m.index), index: start });
+        start = lineTermRe.lastIndex;
+    }
+    lines.push({ text: input.slice(start), index: start });
+
+    const { tearLineIndex, trailerIndex } = findTrailerLines(lines.map(l => l.text));
+    const pos = index => (index > -1 ? lines[index].index : -1);
+    return { tearLinePos: pos(tearLineIndex), trailerPos: pos(trailerIndex) };
+}
 
 module.exports = class Message {
     constructor({
@@ -243,18 +343,29 @@ module.exports = class Message {
         return _.get(this, 'meta.System.external_flavor', Message.AddressFlavor.Local);
     }
 
+    //
+    //  |modTimestamp| is a Date or moment, or a string taken as given: the
+    //  date field of an imported message whose date could not be read.
+    //
     static createMessageUUID(areaTag, modTimestamp, subject, body) {
         assert(_.isString(areaTag));
-        assert(_.isDate(modTimestamp) || moment.isMoment(modTimestamp));
+        assert(
+            _.isDate(modTimestamp) ||
+                moment.isMoment(modTimestamp) ||
+                _.isString(modTimestamp)
+        );
         assert(_.isString(subject));
         assert(_.isString(body));
 
-        if (!moment.isMoment(modTimestamp)) {
-            modTimestamp = moment(modTimestamp);
+        if (!_.isString(modTimestamp)) {
+            if (!moment.isMoment(modTimestamp)) {
+                modTimestamp = moment(modTimestamp);
+            }
+            modTimestamp = modTimestamp.format('DD MMM YY  HH:mm:ss');
         }
 
         areaTag = iconvEncode(areaTag.toUpperCase(), 'CP437');
-        modTimestamp = iconvEncode(modTimestamp.format('DD MMM YY  HH:mm:ss'), 'CP437');
+        modTimestamp = iconvEncode(modTimestamp, 'CP437');
         subject = iconvEncode(subject.toUpperCase().trim(), 'CP437');
         body = iconvEncode(
             body.replace(/\r\n|[\n\v\f\r\x85\u2028\u2029]/g, '').trim(),
@@ -942,9 +1053,14 @@ module.exports = class Message {
         try {
             msgDb.transaction(() => {
                 if (!self.messageUuid) {
+                    //  |unparsedModTimestamp|: the date field of an imported
+                    //  message that could not be read, as it arrived; the
+                    //  stored date is then the time of import (#1314)
                     self.messageUuid = Message.createMessageUUID(
                         self.areaTag,
-                        self.modTimestamp,
+                        _.isString(self.unparsedModTimestamp)
+                            ? self.unparsedModTimestamp
+                            : self.modTimestamp,
                         self.subject,
                         self.message
                     );
@@ -1126,9 +1242,14 @@ module.exports = class Message {
         return getQuotePrefixFromName(userName);
     }
 
+    //  Where the tear line starts in |input|, or -1. See findTrailer().
     static getTearLinePosition(input) {
-        const m = input.match(/^--- .+$(?![\s\S]*^--- .+$)/m);
-        return m ? m.index : -1;
+        return findTrailer(input).tearLinePos;
+    }
+
+    //  The trailer of a message given as an array of lines. See findTrailerLines().
+    static findTrailerLines(lines) {
+        return findTrailerLines(lines);
     }
 
     getQuoteLines(options, cb) {
@@ -1169,34 +1290,103 @@ module.exports = class Message {
         //  checks and always word-wrap, regardless of non-ASCII characters.
         const skipFormattedCheck = options.quotePrefix !== undefined;
 
-        function getWrapped(text, extraPrefix) {
-            extraPrefix = extraPrefix ? ` ${extraPrefix}` : '';
+        //  The least width text is wrapped to, however narrow the quote is or
+        //  however long its prefixes are: lines may run over |cols| rather
+        //  than lose text or be broken into a letter or two each.
+        const MinWrapWidth = 10;
+
+        //  Whether |linePrefix| (a quote's own prefix) leaves room to repeat
+        //  it on each wrapped line.
+        function hasRoomFor(linePrefix) {
+            return (
+                options.cols - (quotePrefix.length + linePrefix.length) >= MinWrapWidth
+            );
+        }
+
+        //  |text| wrapped to fit, each line prefixed with |quotePrefix| and
+        //  |linePrefix| (the text's own quote prefix, if any). Every word is
+        //  kept.
+        function getWrapped(text, linePrefix = '') {
+            if (linePrefix && !hasRoomFor(linePrefix)) {
+                //  a long run of nested prefixes: on the first line only
+                return getWrapped(`${linePrefix}${text}`);
+            }
 
             const wrapOpts = {
-                width: options.cols - (quotePrefix.length + extraPrefix.length),
+                width: Math.max(
+                    options.cols - (quotePrefix.length + linePrefix.length),
+                    MinWrapWidth
+                ),
                 tabHandling: 'expand',
                 tabWidth: 4,
             };
 
-            return wordWrapText(text, wrapOpts).wrapped.map((w, i) => {
-                return i === 0
-                    ? `${quotePrefix}${w}`
-                    : `${quotePrefix}${extraPrefix}${w}`;
-            });
+            //  A tab where a line breaks can leave the spaces it expands to
+            //  at the start of the next one: dropped there (not for a
+            //  caller's own prefix, which is quoted as it always was)
+            return wordWrapText(text, wrapOpts).wrapped.map(
+                (w, i) =>
+                    `${quotePrefix}${linePrefix}${i > 0 && !skipFormattedCheck ? w.replace(/^ +/, '') : w}`
+            );
         }
 
-        function getFormattedLine(line) {
-            //  for pre-formatted text, we just append a line truncated to fit
-            let newLen;
-            const total = line.length + quotePrefix.length;
+        //  |s| with each tab expanded to spaces, to the next multiple of 4
+        //  columns, as getWrapped() expands them
+        function expandTabs(s) {
+            return s.split('\t').reduce((out, part, i) => {
+                if (i > 0) {
+                    const col = renderStringLength(out, BODY_MEASURE);
+                    out += ' '.repeat(4 - (col % 4));
+                }
+                return out + part;
+            }, '');
+        }
 
-            if (total > options.cols) {
-                newLen = options.cols - total;
-            } else {
-                newLen = total;
+        //  A pre-formatted line (see formattedLineKind()): indented prose
+        //  wraps, keeping its indent on each line; anything else (art,
+        //  columns, codes) is cut to what fits on screen.
+        function getFormattedLines(line, kind) {
+            const room = options.cols - quotePrefix.length;
+
+            if ('indent' !== kind) {
+                //  as it is if it fits, else cut (a tab, expanded, takes room)
+                const shown = line.includes('\t') ? expandTabs(line) : line;
+                return renderStringLength(shown, BODY_MEASURE) <= room
+                    ? [`${quotePrefix}${line}`]
+                    : [`${quotePrefix}${renderCrop(shown, room, BODY_MEASURE)}`];
             }
 
-            return `${quotePrefix}${line.slice(0, newLen)}`;
+            const lead = line.match(/^[ \t]*/)[0];
+            const indentWidth = expandTabs(lead).length;
+            const text = line.slice(lead.length);
+
+            if (indentWidth + renderStringLength(text, BODY_MEASURE) <= room) {
+                return [`${quotePrefix}${line}`]; //  fits: as it is
+            }
+
+            const indent = ' '.repeat(indentWidth);
+            if (hasRoomFor(indent)) {
+                return getWrapped(text, indent);
+            }
+
+            //  Too deep to repeat: the indent on the first line only, if its
+            //  first word fits after it; the rest wraps to the full width.
+            const firstRoom = room - indentWidth;
+            const firstWord = text.split(' ')[0];
+            if (
+                firstRoom > 0 &&
+                renderStringLength(firstWord, BODY_MEASURE) <= firstRoom
+            ) {
+                const first = wordWrapText(text, { width: firstRoom }).wrapped[0];
+                if (text.startsWith(first)) {
+                    const rest = text.slice(first.length).trimStart();
+                    return [
+                        `${quotePrefix}${indent}${first.trimEnd()}`,
+                        ...(rest ? getWrapped(rest) : []),
+                    ];
+                }
+            }
+            return getWrapped(text);
         }
 
         if (options.isAnsi) {
@@ -1211,7 +1401,14 @@ module.exports = class Message {
                     forceLineTerm: true,
                 },
                 (err, prepped) => {
-                    prepped = prepped || this.message;
+                    //  '' is a result (nothing but controls); if rendering
+                    //  failed, the text as it is, cleaned as the canvas
+                    //  output would be
+                    if (err) {
+                        prepped = stripTerminalControls(this.message, {
+                            fontSelect: true,
+                        });
+                    }
 
                     let lastSgr = '';
                     const split = splitTextAtTerms(prepped);
@@ -1253,98 +1450,224 @@ module.exports = class Message {
                 }
             );
         } else {
-            const QUOTE_RE = /^ ((?:[A-Za-z0-9]{1,2}> )+(?:[A-Za-z0-9]{1,2}>)*) */;
+            //
+            //  Plain text is reflowed: consecutive lines of prose are joined
+            //  and rewrapped to fit. Lines that are not prose stay on lines
+            //  of their own:
+            //
+            //  - lines already quoted ("XX> ", "> ", " XX>> ", ...) keep their
+            //    own prefix; an overlong one wraps with that prefix, its end
+            //    running on into the next line quoted the same way
+            //  - tear lines ("---"), origin lines (" * Origin: ...") and the
+            //    signature delimiter ("-- "), and the signature lines below it
+            //  - list items ("- ", "* ", "1. ", ...) each start a new line
+            //  - pre-formatted lines (pipe codes, indented text, ...) at the
+            //    start of a paragraph are kept as they are
+            //
+            //  The trailer at the end of the message (tear line, tagline,
+            //  origin) is quoted too, each line on its own.
+            //
+            //  Initials (1-3 letters or digits) need a space, or nothing, after
+            //  them, so "x>5" is prose. In a sample of 20,000 echomail messages
+            //  initials were 1 or 2 characters nearly always, 3 in a handful.
+            const QUOTE_LINE_RE = /^( {0,2})((?:(?:[A-Za-z0-9]{1,3}>+(?!\S)|>+)[ \t]*)+)/;
+            const SIG_DELIMITER_RE = /^-- ?$/;
+            //  Lines kept off the reflowed text. Looser than TearLineRe, which
+            //  finds the tear line of the trailer: any line starting with
+            //  exactly three dashes ("---", "--- snip ---", "---GoldED"), and
+            //  origin lines, wherever they are, stay on their own lines.
+            const OWN_LINE_RE = /^(?:---(?!-)| {1,2}\* Origin: )/;
+            const LIST_ITEM_RE = /^\s*(?:[-*+]|[0-9]{1,3}[.)])\s+\S/;
+
+            const isBlank = line => 0 === line.trim().length;
+
+            //  terminal controls other than colour (BS among them) are
+            //  removed first; tabs and line ends stay
+            let input = stripTerminalControls(this.message)
+                .replace(/\r\n/g, '\n')
+                .trimEnd();
+
+            //  The trailer (tear line, tagline, origin) is quoted after the
+            //  text, each line on its own (see the end of this block).
+            const trailerPos = findTrailer(input).trailerPos;
+            const trailerLines =
+                trailerPos > -1 ? input.slice(trailerPos).split(/\r\n|\r|\n/) : [];
+            if (trailerPos > -1) {
+                input = input.slice(0, trailerPos).replace(/(?:\r\n|\r|\n)$/, '');
+            }
+
+            //  a lone CR ends a line too, as it does on a terminal
+            const lines = input.split(/\r\n|\r|\n/);
+
+            //  leading blank lines quote as nothing
+            while (lines.length > 0 && isBlank(lines[0])) {
+                lines.shift();
+            }
+
             const quoted = [];
-            const input = this.message.trimEnd().replace(/\x08/g, ''); //  eslint-disable-line no-control-regex
+            let buf = '';
+            let inSignature = false;
+            //  The end of an existing quote line too long to fit: it runs on
+            //  into the next line with the same prefix, so a quoted paragraph
+            //  is rewrapped rather than left with a short line after each one.
+            let carry = null;
 
-            //  find *last* tearline
-            let tearLinePos = Message.getTearLinePosition(input);
-            tearLinePos = -1 === tearLinePos ? input.length : tearLinePos; //  we just want the index or the entire string
+            const flush = () => {
+                if (buf.length > 0) {
+                    quoted.push(...getWrapped(buf));
+                    buf = '';
+                }
+                if (carry) {
+                    quoted.push(...getWrapped(carry.text, carry.linePrefix));
+                    carry = null;
+                }
+            };
 
-            input
-                .slice(0, tearLinePos)
-                .split(/\r\n\r\n|\n\n/)
-                .forEach(paragraph => {
-                    //
-                    //  For each paragraph, a state machine:
-                    //  - New line - line
-                    //  - New (pre)quoted line - quote_line
-                    //  - Continuation of new/quoted line
-                    //
-                    //  Also:
-                    //  - Detect pre-formatted lines & try to keep them as-is
-                    //
-                    let state;
-                    let buf = '';
-                    let quoteMatch;
+            const startsOwnLine = text =>
+                OWN_LINE_RE.test(text) ||
+                SIG_DELIMITER_RE.test(text) ||
+                LIST_ITEM_RE.test(text);
 
-                    if (quoted.length > 0) {
-                        //
-                        //  Preserve paragraph separation.
-                        //
-                        //  FSC-0032 states something about leaving blank lines fully blank
-                        //  (without a prefix) but it seems nicer (and more consistent with other systems)
-                        //  to put 'em in.
-                        //
-                        quoted.push(quotePrefix);
+            const formattedKind = line =>
+                skipFormattedCheck ? null : formattedLineKind(line);
+
+            const pushOwnLine = line => {
+                const kind = formattedKind(line);
+                if (kind) {
+                    quoted.push(...getFormattedLines(line, kind));
+                } else {
+                    quoted.push(...getWrapped(line));
+                }
+            };
+
+            lines.forEach(rawLine => {
+                //  trailing space would only wrap into a line of its own
+                const line = rawLine.trimEnd();
+
+                if (isBlank(line)) {
+                    //  FSC-0032 states something about leaving blank lines fully
+                    //  blank (without a prefix) but it seems nicer (and more
+                    //  consistent with other systems) to put 'em in.
+                    flush();
+                    return quoted.push(quotePrefix);
+                }
+
+                const quoteMatch = line.match(QUOTE_LINE_RE);
+                if (quoteMatch) {
+                    //  the line's own prefix, less one leading space: " AB> " -> "AB> "
+                    let linePrefix = quoteMatch[1].slice(1) + quoteMatch[2];
+                    let text = line.slice(quoteMatch[0].length);
+
+                    if (
+                        carry &&
+                        carry.linePrefix.trimEnd() === linePrefix.trimEnd() &&
+                        !isBlank(text) &&
+                        !startsOwnLine(text)
+                    ) {
+                        text = `${carry.text.trimEnd()} ${text}`;
+                        linePrefix = carry.linePrefix;
+                        carry = null;
+                    } else {
+                        flush();
+
+                        if (!skipFormattedCheck && isFormattedLine(text)) {
+                            //  Pre-formatted (pipe codes, a run of spaces, ...)
+                            //  at the start of a quote: as it is, never run on.
+                            //  One too long to fit wraps with its prefix rather
+                            //  than being cut short.
+                            const asIs = `${quotePrefix}${line.replace(/^ /, '')}`;
+                            return asIs.length <= options.cols
+                                ? quoted.push(asIs)
+                                : quoted.push(...getWrapped(text, linePrefix));
+                        }
                     }
 
-                    paragraph.split(/\r?\n/).forEach(line => {
-                        if (0 === line.trim().length) {
-                            //  see blank line notes above
-                            return quoted.push(quotePrefix);
-                        }
+                    const wrapped = getWrapped(text, linePrefix);
+                    if (wrapped.length > 1 && hasRoomFor(linePrefix)) {
+                        quoted.push(...wrapped.slice(0, -1));
+                        carry = {
+                            linePrefix,
+                            text: wrapped[wrapped.length - 1].slice(
+                                quotePrefix.length + linePrefix.length
+                            ),
+                        };
+                    } else {
+                        quoted.push(...wrapped);
+                    }
+                    return;
+                }
 
-                        quoteMatch = line.match(QUOTE_RE);
+                if (carry) {
+                    flush();
+                }
 
-                        switch (state) {
-                            case 'line':
-                                if (quoteMatch) {
-                                    if (!skipFormattedCheck && isFormattedLine(line)) {
-                                        quoted.push(
-                                            getFormattedLine(line.replace(/\s/, ''))
-                                        );
-                                    } else {
-                                        quoted.push(...getWrapped(buf, quoteMatch[1]));
-                                        state = 'quote_line';
-                                        buf = line;
-                                    }
-                                } else {
-                                    buf += ` ${line}`;
-                                }
-                                break;
+                if (SIG_DELIMITER_RE.test(line)) {
+                    flush();
+                    inSignature = true;
+                    return quoted.push(`${quotePrefix}${rawLine}`); //  "-- " keeps its space
+                }
 
-                            case 'quote_line':
-                                if (quoteMatch) {
-                                    const rem = line.slice(quoteMatch[0].length);
-                                    if (!buf.startsWith(quoteMatch[0])) {
-                                        quoted.push(...getWrapped(buf, quoteMatch[1]));
-                                        buf = rem;
-                                    } else {
-                                        buf += ` ${rem}`;
-                                    }
-                                } else {
-                                    quoted.push(...getWrapped(buf));
-                                    buf = line;
-                                    state = 'line';
-                                }
-                                break;
+                if (inSignature || OWN_LINE_RE.test(line)) {
+                    flush();
+                    return pushOwnLine(line);
+                }
 
-                            default:
-                                if (!skipFormattedCheck && isFormattedLine(line)) {
-                                    quoted.push(getFormattedLine(line));
-                                } else {
-                                    state = quoteMatch ? 'quote_line' : 'line';
-                                    buf =
-                                        'line' === state ? line : line.replace(/\s/, ''); //  trim *first* leading space, if any
-                                }
-                                break;
-                        }
-                    });
+                if (LIST_ITEM_RE.test(line)) {
+                    flush();
+                }
 
-                    quoted.push(...getWrapped(buf, quoteMatch ? quoteMatch[1] : null));
-                });
+                //  Pre-formatted lines are never joined into a paragraph, except
+                //  prose with codes after the start of one (as it always was)
+                const kind = formattedKind(line);
+                if (kind && (0 === buf.length || 'codes' !== kind)) {
+                    flush();
+                    return quoted.push(...getFormattedLines(line, kind));
+                }
 
+                if (0 === buf.length) {
+                    //  start of a paragraph or list item
+                    buf = line;
+                } else {
+                    buf += ` ${line}`;
+                }
+            });
+
+            flush();
+
+            //  Each trailer line on its own, wrapped (never cut) if too long.
+            //  SEEN-BY and kludge lines stay out; the importers keep them out
+            //  of the body, so this is only in case one gets there.
+            //
+            //  With no quote prefix at all, the trailer is left out: quoted bare,
+            //  its tear line and origin would start lines of the reply, and an
+            //  FTN tosser would take them for the reply's own (and end the
+            //  message at the origin).
+            //
+            const trailer =
+                quotePrefix.length > 0
+                    ? trailerLines
+                          .map(line => line.trimEnd())
+                          .filter(
+                              line =>
+                                  !line.startsWith('\x01') && !line.startsWith('SEEN-BY:')
+                          )
+                    : [];
+            while (
+                trailer.length > 0 &&
+                isBlankTrailerLine(trailer[trailer.length - 1])
+            ) {
+                trailer.pop();
+            }
+            trailer.forEach(line => {
+                if (isBlankTrailerLine(line)) {
+                    return quoted.push(quotePrefix);
+                }
+                quoted.push(...getWrapped(line));
+            });
+
+            if (0 === quoted.length) {
+                quoted.push(quotePrefix);
+            }
             return cb(null, quoted, null, false);
         }
     }

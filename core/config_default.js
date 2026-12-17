@@ -86,7 +86,7 @@ module.exports = () => {
         users: {
             usernameMin: 2,
             usernameMax: 16, //  Note that FidoNet wants 36 max
-            usernamePattern: '^[A-Za-z0-9~!@#$%^&*()\\-\\_+ .]+$',
+            usernamePattern: '^(?!-)[A-Za-z0-9~!@#$%^&*()\\-\\_+ .]+$',
 
             passwordMin: 6,
             passwordMax: 128,
@@ -611,6 +611,33 @@ module.exports = () => {
                 //
                 publicMessageConferences: {},
 
+                //
+                //  With allowPosts, the longest article, in bytes and headers
+                //  included, a POST may send. A longer one is read to its end
+                //  but not posted: the client gets a 441 answer.
+                //
+                //  Set to 0 for no limit. A value below 16384 (16 KiB) is taken
+                //  as a mistake (64 meant as KB, say): a warning is logged and
+                //  the default is used.
+                //
+                maxArticleLength: 1024 * 1024, //  1 MiB
+
+                //
+                //  The longest line, in bytes, accepted from a client; a longer
+                //  line closes the connection. A value below 1024 is raised
+                //  to 1024.
+                //
+                maxLineLength: 16384,
+
+                //
+                //  Seconds after which a connection that has sent nothing and
+                //  taken nothing is closed, as is one that has taken nothing of
+                //  a waiting reply for that long. 0 never closes it. 180 (3
+                //  minutes) to 2147483; a value outside that is raised or
+                //  lowered to it.
+                //
+                idleTimeoutSeconds: 600,
+
                 nntp: {
                     enabled: false,
                     port: 8119,
@@ -649,9 +676,17 @@ module.exports = () => {
             //  'command' — run pageAlertCommand (see below) instead of BEL
             pageAlert: 'bel',
 
-            //  Shell command run when pageAlert is 'command'.
-            //  Available tokens: {userName}, {nodeId}, {message}
-            //  Example: 'notify-send "Page from {userName}" "{message}"'
+            //  Command run when pageAlert is 'command'. It is NOT run through a
+            //  shell: the line is split into a program and its arguments
+            //  (blanks separate them; '...' and "..." quote), and shell syntax
+            //  -- pipes, redirects, $VAR, `...` -- is refused with a logged
+            //  error. Tokens {userName}, {nodeId} and {message} may be used in
+            //  arguments (never as the program). The page's details are also
+            //  in the environment as ENIG_PAGE_USERNAME, ENIG_PAGE_MESSAGE,
+            //  ENIG_PAGE_NODE and ENIG_PAGE_SESSION; a script reading those is
+            //  the recommended form.
+            //  Example: '/path/to/page-alert.sh'
+            //  Example: 'notify-send -- "Page from {userName}" "{message}"'
             pageAlertCommand: '',
         },
 
@@ -898,12 +933,12 @@ module.exports = () => {
                 ],
             },
             XDMS2Desc: {
-                //  http://manpages.ubuntu.com/manpages/trusty/man1/xdms.1.html
+                //  https://manpages.ubuntu.com/manpages/noble/man1/xdms.1.html
                 cmd: 'xdms',
                 args: ['d', '{filePath}'],
             },
             XDMS2LongDesc: {
-                //  http://manpages.ubuntu.com/manpages/trusty/man1/xdms.1.html
+                //  https://manpages.ubuntu.com/manpages/noble/man1/xdms.1.html
                 cmd: 'xdms',
                 args: ['f', '{filePath}'],
             },
@@ -1179,10 +1214,13 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: '7za',
+                        //  '--': no switches past here. A leading '@' is refused by
+                        //  isSafeMemberArg() in archive_util.js, not by this
                         args: [
                             'e',
                             '-y',
                             '-o{extractPath}',
+                            '--',
                             '{archivePath}',
                             '{fileList}',
                         ],
@@ -1207,6 +1245,8 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: 'unzip',
+                        //  no '--': unzip takes it for a name (past the archive it
+                        //  reads names, bar -x and -d)
                         args: [
                             '-n',
                             '{archivePath}',
@@ -1236,6 +1276,8 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: 'lha',
+                        //  no '--': lhasa reads options from its first argument only,
+                        //  and would take '--' for a name
                         args: ['-efw={extractPath}', '{archivePath}', '{fileList}'],
                     },
                 },
@@ -1282,7 +1324,8 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: 'arj',
-                        args: ['e', '{archivePath}', '{extractPath}', '{fileList}'],
+                        //  '--': no switches past here
+                        args: ['e', '--', '{archivePath}', '{extractPath}', '{fileList}'],
                     },
                 },
 
@@ -1299,7 +1342,8 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: 'unrar',
-                        args: ['e', '{archivePath}', '{extractPath}', '{fileList}'],
+                        //  '--': no switches past here (a leading '@' is refused by isSafeMemberArg())
+                        args: ['e', '--', '{archivePath}', '{extractPath}', '{fileList}'],
                     },
                 },
 
@@ -1322,11 +1366,13 @@ module.exports = () => {
                     },
                     extract: {
                         cmd: 'tar',
+                        //  '--': no options past here
                         args: [
                             '-xvf',
                             '{archivePath}',
                             '-C',
                             '{extractPath}',
+                            '--',
                             '{fileList}',
                         ],
                     },
@@ -1574,6 +1620,21 @@ module.exports = () => {
                 //  waiting for the next export cycle.
                 //
                 flowLockTimeoutMs: 5000,
+
+                //
+                //  The longest message body, in bytes, accepted from an inbound
+                //  packet. A longer message is not imported: it is logged at
+                //  warn level (packet, area, from, to, subject, size), the rest
+                //  of the packet imports as usual, and a copy of the packet is
+                //  kept in |paths.reject| (toolong-pkt--...) to toss again once
+                //  the limit is raised. The default is far above real mail,
+                //  nodelists posted as text included.
+                //
+                //  Set to 0 for no limit. A value below 16384 (16 KiB) is taken
+                //  as a mistake (64 meant as KB, say): a warning is logged and
+                //  the default is used.
+                //
+                maxMessageLength: 1024 * 1024, //  1 MiB
 
                 packetTargetByteSize: 512000, //  512k, before placing messages in a new pkt
                 bundleTargetByteSize: 2048000, //  2M, before creating another archive
@@ -1843,6 +1904,31 @@ module.exports = () => {
                     //      }
                     //  }
                 },
+            },
+
+            //
+            //  QWK network node (core/scanner_tossers/qwk_net.js): a hub's
+            //  packets (VERT.QWK) are read from |inbound|, reply packets
+            //  (VERT.REP) are left in |outbound|; something else moves them
+            //  to and from the hub. Not in use until |hubs| has one.
+            //
+            qwk_net: {
+                paths: {
+                    inbound: paths.join(__dirname, './../mail/qwk_in/'),
+                    outbound: paths.join(__dirname, './../mail/qwk_out/'),
+                    reject: paths.join(__dirname, './../mail/qwk_reject/'),
+                },
+                schedule: {
+                    //  e.g. 'every 1 hours', or '@watch:/path/to/qwk_in/VERT.QWK'
+                    import: null,
+                    //  e.g. 'every 1 hours', optionally 'or @immediate'
+                    export: null,
+                    //  e.g. 'every 3 hours': export, then send and fetch
+                    //  packets over FTP for the hubs that have |ftp|
+                    poll: null,
+                },
+                //  hub QWK-ID -> { qwkId, domain, archiveFormat, qwke, headersDat, ftp }
+                hubs: {},
             },
         },
 
@@ -2157,6 +2243,11 @@ module.exports = () => {
                 count: 3,
                 level: 'debug',
             },
+
+            //  Log every key a user presses -- passwords included -- at
+            //  'trace' (rotatingFile.level must be 'trace' too). For chasing
+            //  an input problem only: turn it off again and remove the log.
+            traceUserKeyboardInput: false,
 
             //  :TODO: syslog - https://github.com/mcavage/node-bunyan-syslog
         },

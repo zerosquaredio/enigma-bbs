@@ -1,16 +1,15 @@
 # Introduction
-This document covers information for keeping your system updated through periodic upgrades as well as version-to-version upgrade notes. **Be sure to read these notes for _any_ upgrade!**
+This document covers keeping your system updated, and the version-to-version upgrade notes. **Be sure to read these notes for _any_ upgrade!**
 
 # Before Upgrading
-1. Always back up your system! (See [Administration - Backing Up Your System](https://enigma-bbs.github.io/admin/administration/#backing-up-your-system))
-2. Seriously, always back up your system!
-3. Review the version to version release notes within this document.
-4. [Upgrade](https://enigma-bbs.github.io/admin/upgrading/)
+1. Always back up your system! (See [Administration - Backing Up Your System](https://enigma-bbs.github.io/admin/administration/#backing-up-your-system).) Databases upgrade forward only: going back to an older version means restoring your backup.
+2. Read **every** section below between your version and the one you are moving to, not just the last one, and do what each **Action:** entry says.
+3. [Upgrade](https://enigma-bbs.github.io/admin/upgrading/)
 
 # The Upgrade Process
-ENiGMA½ does not currently have much of a "release process" in that instead, it is expected that if you want new features, you will `git pull` them to your system.
+ENiGMA½ is released as tagged versions (`v0.7.0`, `v0.7.1`, ...). A patch release (`0.7.0` to `0.7.1`) only fixes things; a minor release (`0.7.0` to `0.8.0`) adds features and is where anything that needs action appears. `master` is the edge, with every change as soon as it is merged; its notes are under **Unreleased** until the next release.
 
-Refer to [Upgrading](https://enigma-bbs.github.io/admin/upgrading/) for details around this process.
+Refer to [Upgrading](https://enigma-bbs.github.io/admin/upgrading/) for the steps for each kind of install, and for finding out which version you are running.
 
 # Problems
 1. Check [TROUBLESHOOTING](TROUBLESHOOTING.md) first.
@@ -23,6 +22,22 @@ Refer to [Upgrading](https://enigma-bbs.github.io/admin/upgrading/) for details 
 ## Unreleased
 
 _Notes for changes merged since the last release. They apply when you upgrade to the next release, or now if you track `master`._
+
+* **The default `users.usernamePattern` rejects a leading dash.** It is now (as a quoted string in `config.hjson`) `^(?!-)[A-Za-z0-9~!@#$%^&*()\\-\\_+ .]+$`, so a new user name cannot start with `-`. Existing accounts are unaffected and keep working, including any that already start with a dash. A board that sets its own `users.usernamePattern` keeps it; add `(?!-)` after the `^` if you want the same rule.
+
+## 0.6.3-beta to 0.7.0 (2026-12-04)
+
+* **Sysops with their own archivers: end option parsing with `--` in `extract` args.** ENiGMA½ now refuses to pass an archiver a member name that starts with `-` or `@`, and the default `7Zip`, `Arj`, `Rar` and `TarGz` extract arguments put `--` before the archive path or file list.
+
+  **What changes by itself:** the defaults, and the name check, which applies to every archiver. An archive member whose name starts with `-` or `@` is no longer extracted by name; its description, if it was the FILE_ID.DIZ or NFO, is not read.
+
+  **Action:** if `archives.archivers` in your `config.hjson` defines an `extract` entry of your own (or replaces a default one), add `'--'` to its `args` before `{archivePath}` or `{fileList}`, if the tool supports it: for example `args: [ 'e', '-y', '-o{extractPath}', '--', '{archivePath}', '{fileList}' ]` for `7za`, or `args: [ '-xvf', '{archivePath}', '-C', '{extractPath}', '--', '{fileList}' ]` for GNU tar. `lha` (lhasa) and `unzip` do not take `--`; leave theirs as they are. See [Archivers](https://enigma-bbs.github.io/configuration/archivers/#archiver-configuration).
+
+* **Sysops: `sysopChat.pageAlertCommand` no longer runs through a shell.** Only boards with `sysopChat.pageAlert: command` are affected.
+
+  **What changes by itself:** the command is split into a program and its arguments (blanks separate them; `'...'` and `"..."` quote) and the program is run directly, so pipes, redirects, `&&` and `;`, `$VAR` and `$(...)`, backticks, globs and a leading `VAR=value` no longer work. A command that uses any of them is not run; an error naming `sysopChat.pageAlertCommand` is logged instead. Tokens (`{userName}`, `{nodeId}`, `{message}`) still work in arguments, but not as the program, and not in a command that names a shell, interpreter or wrapper such as `sh -c '...'`, `bash`, `env`, `sudo`, `script`, `tmux`, `python` or `powershell`, as the program or as another argument: such a command is refused too. A plain word in an argument that matches one of these names (e.g. `node`, `screen`, `watch`, `env`, `timeout`, `nice`) also causes a refusal when the command has tokens; quote it together with other text (`"node {nodeId}"`), or use a script with the `ENIG_PAGE_*` variables. On Windows, `.bat` and `.cmd` files are refused. The old documented example, `notify-send "Page from {userName}" "{message}"`, keeps working.
+
+  **Action:** if your command uses any of the above, put it in a script and set `pageAlertCommand` to the script's path. The script gets the page in the environment variables `ENIG_PAGE_USERNAME`, `ENIG_PAGE_MESSAGE`, `ENIG_PAGE_NODE` and `ENIG_PAGE_SESSION`; keep them in double quotes (`"$ENIG_PAGE_MESSAGE"`) and never `eval` them. On Windows, use an `.exe` or a PowerShell script (`$env:ENIG_PAGE_MESSAGE`). See [Page Alert Command](https://enigma-bbs.github.io/modules/sysop-chat/#page-alert-command).
 
 * **The SSH identification string changed** ([#1193](https://github.com/NuSkooler/enigma-bbs/issues/1193)), from `SSH-2.0-enigma-bbs-<version>-srv` to `SSH-2.0-ENiGMA_BBS_<version>`, so that strict clients such as SyncTERM can connect. Nothing to do unless something of yours matches the old string, such as a fail2ban filter, a monitoring check or a firewall rule: update it to the new one. A pre-release reads `SSH-2.0-ENiGMA_BBS_0.7.0_rc.1`.
 
@@ -1025,7 +1040,7 @@ N/A
 
 * **nodemailer upgraded to v8.** If you have `email.transport` configured with AWS SES, you will need to update your transport config to use the SESv2 SDK — see the [nodemailer SES docs](https://nodemailer.com/transports/ses). All other transports (SMTP, etc.) require no changes.
 
-* **Pause prompt and TickerView enhancements** — new `pause: pageBreak` pagination mode, `pausePrompt`, `pausePosition`, `continuousKey`/`quitKey`, and TickerView (`%TK`) support in pause prompts. Existing `pause: true` configs continue to work unchanged. See [What's New](WHATSNEW.md) and [Pause Prompts](https://enigma-bbs.github.io/art/pause-prompts/) for details.
+* **Pause prompt and TickerView enhancements** — new `pause: pageBreak` pagination mode, `pausePrompt`, `pausePosition`, `continuousKey`/`quitKey`, and TickerView (`%TK`) support in pause prompts. Existing `pause: true` configs continue to work unchanged. See [What's New](WHATSNEW-ARCHIVE.md) and [Pause Prompts](https://enigma-bbs.github.io/art/pause-prompts/) for details.
 
 ## 0.0.13-beta to 0.0.14-beta
 * A new ActivityPub menu template has been created. Upgrades will **not** have this file present so you will need to copy the template to your `config/menus` directory and rename it appropriately (it must match the `include` statement in your main `menu.hjson` file). Example:
@@ -1059,7 +1074,7 @@ See also: [Menu Modules](https://enigma-bbs.github.io/modding/menu-modules/).
 ## 0.0.12-beta to 0.0.13-beta
 * To enable the new Waiting for Caller (WFC) support, please see [WFC](https://enigma-bbs.github.io/modules/wfc/).
 * :exclamation: The SSH server's `ssh2` module has gone through a major upgrade. Existing users will need to comment out two SSH KEX algorithms from their `config.hjson` if present else clients such as NetRunner will not be able to connect over SSH. Comment out `diffie-hellman-group-exchange-sha256` and `diffie-hellman-group-exchange-sha1`
-* Gopher configuration change. See [WHATSNEW](WHATSNEW.md)
+* Gopher configuration change. See [WHATSNEW](WHATSNEW-ARCHIVE.md)
 * All features and changes are backwards compatible. There are a few new configuration options in a new `term` section in the configuration. These are all optional, but include the following options in case you use them:
 
 ```hjson
@@ -1087,7 +1102,7 @@ See also: [Menu Modules](https://enigma-bbs.github.io/modding/menu-modules/).
 In addition to these, there are also new options for `term.cp437TermList` and `term.utf8TermList`. Under most circumstances these should not need to be changed. If you want to customize these lists, more information is available in `config_default.js`
 
 ## 0.0.11-beta to 0.0.12-beta
-* Be aware that `master` is now mainline! This means all `git pull`'s will yield the latest version. See [WHATSNEW](WHATSNEW.md) for more information.
+* Be aware that `master` is now mainline! This means all `git pull`'s will yield the latest version. See [WHATSNEW](WHATSNEW-ARCHIVE.md) for more information.
 * **BREAKING CHANGE** There is no longer a `prompt.hjson` file. Prompts are now simply part of the menu set in the `prompts` section. If you have an existing system you will need to add your `prompt.hjson` to your `menu.hjson`'s `includes` section at a minimum. Example:
 ```hjson
 // menu.hjson

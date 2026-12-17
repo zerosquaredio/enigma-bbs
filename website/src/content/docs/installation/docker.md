@@ -273,6 +273,8 @@ docker exec ENiGMABBS diff -ru /enigma-bbs-pre/www /enigma-bbs/www
 `docker cp ENiGMABBS:/enigma-bbs-pre ./enigma-stock` copies them all out, and
 `docker cp ENiGMABBS:/enigma-bbs/misc ./enigma-stock/misc` the config and menu templates.
 
+To upgrade, see [Upgrading Docker](../admin/upgrading.md#upgrading-docker).
+
 
 ## On a Cyberspace Hub
 A board that runs behind a [Cyberspace hub](../servers/contentservers/atproto-handler.md#behind-a-proxy-tunnel-or-hub) also runs the hub's tunnel agent. `docker/hub/compose.yml` runs both: the board, and frp's own agent image sharing the board's network, so the agent config the hub gives you works as it is and the board publishes no ports. Copy it to a folder of its own, then:

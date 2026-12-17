@@ -319,7 +319,7 @@ function _warnOverBudget(key, address, limits) {
         log.warn(
             {
                 ip: address,
-                key,
+                addressKey: key, //  not |key|: the log masks a field by that name
                 perAddress: limits.perAddress,
                 windowMinutes: limits.windowMinutes,
             },
@@ -503,8 +503,9 @@ function _callerGoneError() {
 //  |attempt.succeeded()| gives the token back, once the password has
 //  checked out. withHashSlot() gives it back too for a derivation it drops
 //  (the caller went, or the gate was too busy), from here, so the budget
-//  can not tell one derivation in an attempt from another (see the note at
-//  fetchUserId in User.authenticateFactor1() on unknown user names).
+//  can not tell one derivation in an attempt from another (see
+//  standInDerivation in User.authenticateFactor1(), for unknown user names
+//  and accounts refused by their status).
 //  |attempt.finish()| ends the attempt: the address's next check may go,
 //  and a derivation made later in its store (a hash upgrade after the
 //  login) is not treated as part of it. The caller must finish() every

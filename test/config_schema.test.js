@@ -111,6 +111,29 @@ describe('config schema meta overlay', () => {
         assert.equal(resolvePath(s, 'confs').openMap, true);
         assert.equal(resolvePath(s, 'confs.anything.areas').openMap, true);
     });
+
+    //
+    //  The validator compiles |pattern| on every check, and the loader's guard
+    //  turns a throw there into no issues at all for that load: a pattern that
+    //  does not compile has to fail here instead.
+    //
+    it('has only patterns that compile, each with a hint', () => {
+        const found = [];
+        const walk = (node, where) => {
+            if (!_.isPlainObject(node)) {
+                return;
+            }
+            if (undefined !== node.pattern) {
+                found.push(where);
+                assert.equal(typeof node.pattern, 'string', where);
+                assert.doesNotThrow(() => new RegExp(node.pattern), where);
+                assert.equal(typeof node.patternHint, 'string', where);
+            }
+            _.forEach(node, (child, key) => walk(child, `${where}.${key}`));
+        };
+        _.forEach(Meta, (node, path) => walk(node, path));
+        assert.ok(found.length > 0, 'no pattern in meta: the walk found nothing');
+    });
 });
 
 // ─── Open maps ───────────────────────────────────────────────────────────────
@@ -357,6 +380,8 @@ describe('config schema against config_default.js', () => {
             'atProto.admission.provisionalGroup',
             'atProto.enabled',
             'atProto.hub.name',
+            'atProto.hub.portraits.enabled',
+            'atProto.hub.portraits.path',
             'atProto.hub.presence.enabled',
             'atProto.hub.presence.hubIdleMinutes',
             'atProto.hub.presence.includeLocalUsers',
@@ -380,6 +405,7 @@ describe('config schema against config_default.js', () => {
             'atProto.publishing.listing.rules',
             'atProto.publishing.listing.sysopDid',
             'atProto.publishing.listing.tags',
+            'atProto.publishing.looks',
             'atProto.publishing.minPostIntervalSeconds',
             'atProto.publishing.models.maxBytes',
             'atProto.publishing.nsidPrefix',
@@ -398,6 +424,9 @@ describe('config schema against config_default.js', () => {
             'contentServers.gopher.port',
             'contentServers.gopher.publicHostname',
             'contentServers.gopher.publicPort',
+            'contentServers.nntp.idleTimeoutSeconds',
+            'contentServers.nntp.maxArticleLength',
+            'contentServers.nntp.maxLineLength',
             'contentServers.nntp.nntp.port',
             'contentServers.nntp.nntps.port',
             'contentServers.nntp.publicMessageConferences',
@@ -454,6 +483,7 @@ describe('config schema against config_default.js', () => {
             'logging.rotatingFile.fileName',
             'logging.rotatingFile.level',
             'logging.rotatingFile.period',
+            'logging.traceUserKeyboardInput',
             'loginServers.ssh.enabled',
             'loginServers.ssh.firstMenu',
             'loginServers.ssh.firstMenuNewUser',
@@ -477,6 +507,7 @@ describe('config schema against config_default.js', () => {
             'scannerTossers.ftn_bso.binkp.inbound.port',
             'scannerTossers.ftn_bso.binkp.pullSchedule',
             'scannerTossers.ftn_bso.bundleTargetByteSize',
+            'scannerTossers.ftn_bso.maxMessageLength',
             'scannerTossers.ftn_bso.packetAnsiMsgEncoding',
             'scannerTossers.ftn_bso.packetMsgEncoding',
             'scannerTossers.ftn_bso.packetTargetByteSize',
@@ -488,7 +519,13 @@ describe('config schema against config_default.js', () => {
             'scannerTossers.ftn_bso.tic.holdMaxAgeMs',
             'scannerTossers.ftn_bso.tic.secureInOnly',
             'scannerTossers.ftn_bso.tic.uploadBy',
+            'scannerTossers.qwk_net.hubs',
+            'scannerTossers.qwk_net.schedule.export',
+            'scannerTossers.qwk_net.schedule.import',
+            'scannerTossers.qwk_net.schedule.poll',
             'statLog.systemEvents.loginHistoryMax',
+            'sysopChat.pageAlert',
+            'sysopChat.pageAlertCommand',
             'term.checkAnsiHomePosition',
             'term.checkUtf8Encoding',
             'term.cp437TermList',

@@ -3,7 +3,7 @@
 
 //  ENiGMA½
 const Config = require('./config.js').get;
-const Errors = require('./enig_error.js').Errors;
+const { Errors, ErrorReasons } = require('./enig_error.js');
 const sortAreasOrConfs = require('./conf_area_util.js').sortAreasOrConfs;
 const FileEntry = require('./file_entry.js');
 const FileDb = require('./database.js').dbs.file;
@@ -16,7 +16,8 @@ const wordWrapText = require('./word_wrap.js').wordWrapText;
 const StatLog = require('./stat_log.js');
 const SysProps = require('./system_property.js');
 const SAUCE = require('./sauce.js');
-const { wildcardMatch } = require('./string_util');
+const { decodeDescFile } = require('./desc_file.js');
+const { splitTextAtTerms, wildcardMatch } = require('./string_util');
 const FileScanner = require('./file_scanner.js');
 
 //  deps
@@ -26,7 +27,6 @@ const fs = require('graceful-fs');
 const crypto = require('crypto');
 const paths = require('path');
 const TempTmp = require('temptmp');
-const iconv = require('iconv-lite');
 const execFile = require('child_process').execFile;
 const moment = require('moment');
 
@@ -47,6 +47,7 @@ exports.getFileAreasByTagWildcardRule = getFileAreasByTagWildcardRule;
 exports.scanFile = scanFile;
 //exports.scanFileAreaForChanges          = scanFileAreaForChanges;
 exports.getDescFromFileName = getDescFromFileName;
+exports.findEntryByPatterns = findEntryByPatterns;
 exports.getAreaStats = getAreaStats;
 exports.cleanUpTempSessionItems = cleanUpTempSessionItems;
 
@@ -291,20 +292,6 @@ function getExistingFileEntriesBySha256(sha256, cb) {
     return cb(null, entries);
 }
 
-//  :TODO: This is basically sliceAtEOF() from art.js .... DRY!
-function sliceAtSauceMarker(data) {
-    let eof = data.length;
-    const stopPos = Math.max(data.length - 256, 0); //  256 = 2 * sizeof(SAUCE)
-
-    for (let i = eof - 1; i > stopPos; i--) {
-        if (0x1a === data[i]) {
-            eof = i;
-            break;
-        }
-    }
-    return data.slice(0, eof);
-}
-
 let cachedYearPatterns = null;
 
 function attemptSetEstimatedReleaseDate(fileEntry) {
@@ -371,6 +358,7 @@ const maybeLog = (obj, msg, level) => {
 };
 
 const logDebug = (obj, msg) => maybeLog(obj, msg, 'debug');
+const logWarn = (obj, msg) => maybeLog(obj, msg, 'warn');
 const logTrace = (obj, msg) => maybeLog(obj, msg, 'trace');
 const logError = (obj, msg) => maybeLog(obj, msg, 'error');
 
@@ -398,19 +386,67 @@ function cleanupExtractTempSession(temptmp) {
 //  is no patterns at all, never a RegExp of undefined, which matches anything
 const patternList = patterns => (Array.isArray(patterns) ? patterns : []);
 
-//  The first archive entry whose full path matches one of |patterns|
-function findEntryByPatterns(entries, patterns) {
+//  Whether |entry| matches one of |patterns| (by its full path)
+const matchesPatterns = (entry, patterns) =>
     //  :TODO: would be nice if these RegExp's were cached
-    const list = patternList(patterns);
-    return entries.find(e => list.some(pat => new RegExp(pat, 'i').test(e.fileName)));
+    patterns.some(pat => new RegExp(pat, 'i').test(entry.fileName));
+
+//  How many directories deep an archive entry is; both separators count, as
+//  archivers differ in which they store
+const entryDepth = entry => (entry.fileName.match(/[\\/]/g) || []).length;
+
+//
+//  The archive entry to use for |patterns|, an ordered list of preferences.
+//  The shallowest matching entry wins, so the archive's own top-level file
+//  beats one from a bundled subdirectory whatever the patterns say; among
+//  entries at the same depth the earlier pattern wins (FILE_ID.ANS over
+//  FILE_ID.DIZ), then the earlier entry in the archive. An entry whose name
+//  the archiver could not be given (ArchiveUtil.isSafeMemberArg()) is passed
+//  over, so a description file under a plain name can still be found, and is
+//  logged, every one of them: such a name is a sign of a hostile archive.
+//
+function findEntryByPatterns(entries, patterns) {
+    //  each pattern is compiled once, not once per entry
+    const regexps = patternList(patterns).map(pat => new RegExp(pat, 'i'));
+    const passedOver = [];
+    let found;
+    let foundDepth;
+    let foundRank;
+
+    for (const e of entries) {
+        const rank = regexps.findIndex(re => re.test(e.fileName));
+        if (-1 === rank) {
+            continue;
+        }
+        if (!ArchiveUtil.isSafeMemberArg(e.fileName)) {
+            passedOver.push(e.fileName);
+            continue;
+        }
+        const depth = entryDepth(e);
+        if (!found || depth < foundDepth || (depth === foundDepth && rank < foundRank)) {
+            found = e;
+            foundDepth = depth;
+            foundRank = rank;
+        }
+    }
+
+    if (passedOver.length > 0) {
+        logWarn(
+            { entries: passedOver },
+            'Not reading description file(s) whose names cannot be passed to an archiver'
+        );
+    }
+    return found;
 }
+
+//  Whether |err| is ArchiveUtil.extractTo() refusing every name it was given
+const isRefusedMemberName = err =>
+    Boolean(err) && ErrorReasons.RefusedMemberName === err.reasonCode;
 
 //  Whether |entry| is one of the description files fileBase.fileNamePatterns name
 function isDescFileEntry(entry) {
     const { desc, descLong } = _.get(Config(), 'fileBase.fileNamePatterns', {});
-    return Boolean(
-        findEntryByPatterns([entry], patternList(desc).concat(patternList(descLong)))
-    );
+    return matchesPatterns(entry, patternList(desc).concat(patternList(descLong)));
 }
 
 function extractAndProcessDescFiles(fileEntry, filePath, archiveEntries, cb) {
@@ -450,6 +486,8 @@ function extractAndProcessDescFiles(fileEntry, filePath, archiveEntries, cb) {
                         fileEntry.meta.archive_type,
                         extractList,
                         err => {
+                            //  findEntryByPatterns() passed over any name
+                            //  extractTo() would refuse
                             if (err) {
                                 return callback(err);
                             }
@@ -546,13 +584,8 @@ function extractAndProcessDescFiles(fileEntry, filePath, archiveEntries, cb) {
                                         fileEntry.meta[metaKey] = JSON.stringify(sauce);
                                     }
 
-                                    //
-                                    //  Assume FILE_ID.DIZ, NFO files, etc. are CP437; we need
-                                    //  to decode to a native format for storage
-                                    //
-                                    //  :TODO: This isn't really always the case - how to handle this? We could do a quick detection...
-                                    const decodedData = iconv.decode(data, 'cp437');
-                                    fileEntry[descType] = sliceAtSauceMarker(decodedData);
+                                    //  CP437, cut before any SAUCE record (see desc_file.js)
+                                    fileEntry[descType] = decodeDescFile(data);
                                     fileEntry[`${descType}Src`] = 'descFile';
                                     return next(null);
                                 });
@@ -596,6 +629,14 @@ function extractAndProcessSingleArchiveEntry(fileEntry, filePath, archiveEntries
                         fileEntry.meta.archive_type,
                         extractList,
                         err => {
+                            if (isRefusedMemberName(err)) {
+                                //  nothing to read; the file name gives the description
+                                logDebug(
+                                    { error: err.message },
+                                    'Archive entry not extracted'
+                                );
+                                return callback(null, null);
+                            }
                             if (err) {
                                 return callback(err);
                             }
@@ -621,11 +662,20 @@ function extractAndProcessSingleArchiveEntry(fileEntry, filePath, archiveEntries
                 });
             },
             function processSingleExtractedFile(extractedFile, callback) {
-                populateFileEntryInfoFromFile(fileEntry, extractedFile, err => {
+                const descFromFileName = () => {
                     if (!fileEntry.desc) {
                         fileEntry.desc = getDescFromFileName(filePath);
                         fileEntry.descSrc = 'fileName';
                     }
+                };
+
+                if (!extractedFile) {
+                    descFromFileName();
+                    return callback(null);
+                }
+
+                populateFileEntryInfoFromFile(fileEntry, extractedFile, err => {
+                    descFromFileName();
                     return callback(err);
                 });
             },
@@ -810,9 +860,14 @@ function populateFileEntryInfoFromFile(fileEntry, filePath, cb) {
                             //
                             //  See http://www.textfiles.com/computers/fileid.txt
                             //
-                            stdout = (
-                                wordWrapText(stdout, { width: 45 }).wrapped || []
-                            ).join('\n');
+                            //  Line by line: wordWrapText() drops line
+                            //  terminators, joining the text around them
+                            //
+                            stdout = splitTextAtTerms(stdout)
+                                .flatMap(
+                                    line => wordWrapText(line, { width: 45 }).wrapped
+                                )
+                                .join('\n');
                         }
 
                         fileEntry[key] = stdout;

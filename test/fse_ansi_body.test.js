@@ -132,15 +132,17 @@ function makeClient() {
     return client;
 }
 
-//  calls cb once cond() holds; the editor's async steps run on later ticks
-function waitFor(cond, cb, tries = 500) {
+//  calls cb once cond() holds, or with an error after |ms|; the editor's
+//  async steps run on later ticks, and some (removing a directory) wait on
+//  the file system, which a busy machine can make slow (#1367)
+function waitFor(cond, cb, ms = 3000, start = Date.now()) {
     if (cond()) {
         return cb();
     }
-    if (tries <= 0) {
+    if (Date.now() - start > ms) {
         return cb(new Error('timed out waiting'));
     }
-    return setImmediate(waitFor, cond, cb, tries - 1);
+    return setTimeout(waitFor, 5, cond, cb, ms, start);
 }
 
 describe('FSE: an ANSI body, on a new post or a reply (#1084)', () => {
@@ -186,8 +188,10 @@ describe('FSE: an ANSI body, on a new post or a reply (#1084)', () => {
 
     //  The editor as the menu stack starts it, drawn and ready: optionally a
     //  reply, optionally returning from a menu (savedState) with an upload
-    function openEditor({ replyToMessage, savedState, upload } = {}, cb) {
-        const client = makeClient();
+    function openEditor(
+        { replyToMessage, savedState, upload, client = makeClient() } = {},
+        cb
+    ) {
         const options = {
             menuName: 'messageAreaReplyPost',
             menuConfig: {
@@ -428,6 +432,33 @@ describe('FSE: an ANSI body, on a new post or a reply (#1084)', () => {
         });
     });
 
+    it('quoting a line with control sequences in it saves the reply without them (#1248)', done => {
+        const FF = String.fromCharCode(0x0c);
+        const original = new Message({
+            areaTag: 'general',
+            toUserName: 'caller',
+            fromUserName: 'Someone',
+            subject: 'Hello',
+            message: `first line\r\nsecond${FF} line${ESC}[5S${ESC}]0;t${String.fromCharCode(7)}\r\n`,
+            messageId: 9,
+        });
+        openEditor({ replyToMessage: original }, (editor, client) => {
+            quote(editor, client, { lines: 1 }, err => {
+                assert.ifError(err);
+                built(editor, msg => {
+                    assert.ok(
+                        msg.message.includes('second line'),
+                        JSON.stringify(msg.message)
+                    );
+                    assert.ok(!msg.message.includes(FF));
+                    assert.ok(!msg.message.includes(`${ESC}[5S`));
+                    assert.ok(!msg.message.includes(`${ESC}]`));
+                    done();
+                });
+            });
+        });
+    });
+
     it('a subject already at the field length: saved as ANSI, left untagged', done => {
         const subject = 'S'.repeat(72);
         const upload = uploadFile(ART_BODY);
@@ -571,15 +602,15 @@ describe('FSE: an ANSI body, on a new post or a reply (#1084)', () => {
     //  the transfer was canceled: the caller is back with the body as it
     //  was, and the directory the upload would have gone to is removed
     it('a canceled upload removes its temp directory', done => {
-        const upload = uploadFile('a partial file the transfer gave up on');
-        openEditor({ savedState: savedBeforeUpload(upload) }, () => {
-            waitFor(
-                () => !fs.existsSync(upload.dir),
-                err => {
-                    assert.ifError(err);
-                    done();
-                }
-            );
+        const client = makeClient();
+        const UploadTempDir = require('../core/upload_temp_dir');
+        UploadTempDir.create(client, (err, dir) => {
+            assert.ifError(err);
+            tempDirs.push(dir);
+            fs.writeFileSync(paths.join(dir, 'partial.txt'), 'partial');
+            openEditor({ savedState: savedBeforeUpload({ dir }), client }, () => {
+                waitFor(() => !fs.existsSync(dir), done);
+            });
         });
     });
 

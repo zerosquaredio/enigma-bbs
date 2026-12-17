@@ -23,6 +23,10 @@
 //    * |description| / |enum| / |min| / |max| / |integer| (a whole number)
 //      for settings a human has to reason about. Sparse by design and grown over time -- see the plan.
 //
+//    * |pattern| (a JavaScript / JSON Schema regular expression, as a string)
+//      for a string with a fixed form, and |patternHint| saying that form in
+//      words, for the message when a value does not match.
+//
 //  Keys are dotted paths. A "*" segment matches exactly one open map key, so
 //  "messageConferences.*.areas" describes the areas block of every conference.
 //
@@ -42,6 +46,20 @@ const BIND_ADDRESS = {
 //  Non-privileged ports are the norm here: the documented pattern is to run
 //  unprivileged and NAT or forward the well-known port to it.
 const PORT = { type: 'number', min: 1, max: 65535 };
+
+//
+//  A QWK-ID names the packets (ID.QWK, ID.REP, ID.MSG) and opens the messages
+//  file, so it has to be one offline readers and hubs accept: up to eight
+//  letters and digits, starting with a letter. Either case: it is written in
+//  upper case.
+//
+const QWK_ID = {
+    type: 'string',
+    pattern: '^[A-Za-z][A-Za-z0-9]{0,7}$',
+    patternHint: '1-8 letters and digits, starting with a letter',
+    description:
+        "This board's QWK-ID: names its QWK packets and the messages file in them. 1-8 letters and digits, starting with a letter.",
+};
 
 const port = description => Object.assign({ description }, PORT);
 
@@ -145,7 +163,7 @@ module.exports = {
     'users.usernameMax': { type: 'number', min: 1 },
     'users.usernamePattern': {
         type: 'string',
-        description: 'Regular expression, as a string, that a new user name must match.',
+        description: 'Regular expression, as a string, that a new user name must match. The default rejects a name that starts with a dash.',
     },
     'users.passwordMin': { type: 'number', min: 1 },
     'users.passwordMax': { type: 'number', min: 1 },
@@ -328,6 +346,11 @@ module.exports = {
         min: 0,
         description: 'Rotated files to keep.',
     },
+    'logging.traceUserKeyboardInput': {
+        type: 'boolean',
+        description:
+            'Log every key a user presses at trace, passwords included. For debugging input only; never leave it on.',
+    },
     'contentServers.web.logging.rotatingFile.level': {
         type: 'string',
         enum: LOG_LEVELS,
@@ -475,8 +498,31 @@ module.exports = {
     'messageNetworks.ftn.netMail.aliases': { openMap: true },
     'messageNetworks.ftn.areaFixStatusPhrases': { type: 'object' },
     'messageNetworks.qwk': { type: 'object', closedKeys: true },
-    'messageNetworks.qwk.areas': { openMap: true },
-    'messageNetworks.qwk.bbsID': { type: 'string' },
+    //
+    //  areaTag -> its conference, and for a QWK network node the hub it is
+    //  exchanged with. Open, as the Blue Wave areas are not: a key a sysop
+    //  keeps here for a mod of their own is not an error.
+    //
+    'messageNetworks.qwk.areas': {
+        openMap: true,
+        value: {
+            type: 'object',
+            children: {
+                conference: {
+                    type: 'number',
+                    integer: true,
+                    min: 0,
+                    description: 'QWK conference number of this area.',
+                },
+                hub: {
+                    type: 'string',
+                    description:
+                        'QWK network: the hub (its QWK-ID, a key of scannerTossers.qwk_net.hubs) this area is exchanged with. Needed with more than one hub.',
+                },
+            },
+        },
+    },
+    'messageNetworks.qwk.bbsID': QWK_ID,
 
     'messageNetworks.bluewave': { type: 'object', closedKeys: true },
     //
@@ -520,6 +566,94 @@ module.exports = {
         type: 'array',
         items: { type: 'string' },
         description: 'Paths to further bulletins, packed as BLT-0.1, BLT-0.2, ... Relative paths are taken from paths.config.',
+    },
+
+    //  ── QWK network node ─────────────────────────────────────────────────
+    'scannerTossers.qwk_net.schedule.import': {
+        type: 'string',
+        nullable: true,
+        description: "When to toss hub packets: a schedule ('every 1 hours') and/or '@watch:PATH'.",
+    },
+    'scannerTossers.qwk_net.schedule.export': {
+        type: 'string',
+        nullable: true,
+        description: "When to write reply packets: a schedule ('every 1 hours') and/or '@immediate'.",
+    },
+    'scannerTossers.qwk_net.schedule.poll': {
+        type: 'string',
+        nullable: true,
+        description: "When to exchange packets over FTP with the hubs that have 'ftp' ('every 3 hours').",
+    },
+    'scannerTossers.qwk_net.hubs': {
+        openMap: true,
+        value: {
+            type: 'object',
+            closedKeys: true,
+            children: {
+                qwkId: Object.assign({}, QWK_ID, {
+                    description:
+                        "This board's QWK-ID on the hub (loop check, ExportedFrom, the FTP user name by default). 1-8 letters and digits, starting with a letter.",
+                }),
+                domain: {
+                    type: 'string',
+                    description: 'Domain for the Message-IDs of exported messages; default the QWK-ID.',
+                },
+                archiveFormat: { type: 'string' },
+                qwke: { type: 'boolean' },
+                headersDat: { type: 'boolean' },
+                ftp: {
+                    type: 'object',
+                    closedKeys: true,
+                    description:
+                        'Exchange packets with the hub over FTP (passive, binary). Without tls, plain FTP: the password and the packets travel unencrypted.',
+                    children: {
+                        host: { type: 'string' },
+                        port: { type: 'number' },
+                        username: {
+                            type: 'string',
+                            description: 'Default: qwkId.',
+                        },
+                        password: {
+                            type: 'string',
+                            description: "Better as '@file:' or '@environment:' than in the file.",
+                        },
+                        timeoutSeconds: {
+                            type: 'number',
+                            min: 1,
+                            description:
+                                "Silence allowed on a connection, and the deadline of a command's reply. Default 60.",
+                        },
+                        pollTimeoutSeconds: {
+                            type: 'number',
+                            min: 1,
+                            description:
+                                'Deadline of a whole poll: past it the connection is dropped. Default 1800.',
+                        },
+                        maxPacketMegabytes: {
+                            type: 'number',
+                            min: 1,
+                            description:
+                                'Largest hub packet fetched; a larger one is aborted. Default 50.',
+                        },
+                        tls: {
+                            type: 'boolean',
+                            description:
+                                'Explicit FTPS (AUTH TLS): the password, the commands and the packets encrypted. Default false.',
+                        },
+                        tlsServerName: {
+                            type: 'string',
+                            description:
+                                "The name the hub's certificate must carry, when not the host's.",
+                        },
+                        tlsAllowInvalidCertificate: {
+                            type: 'boolean',
+                            description:
+                                'Accept a certificate that cannot be verified (self-signed, expired, another name): encrypted, but anyone on the path can pose as the hub. Default false.',
+                        },
+                    },
+                },
+            },
+        },
     },
 
     //  ── FTN BSO scanner/tosser ───────────────────────────────────────────
@@ -600,6 +734,13 @@ module.exports = {
         min: 1,
         description: 'Start a new bundle once the current one passes this size.',
     },
+    'scannerTossers.ftn_bso.maxMessageLength': {
+        type: 'number',
+        min: 0,
+        integer: true,
+        description:
+            'Longest message body, in bytes, imported from a packet; longer ones are logged, skipped and the packet copied to the reject directory. 0 for no limit; values below 16384 are taken as a mistake and the default (1048576) is used.',
+    },
     'scannerTossers.ftn_bso.packetMsgEncoding': {
         type: 'string',
         description: 'Encoding for exported message text, e.g. "cp437" or "utf8".',
@@ -617,6 +758,29 @@ module.exports = {
     'scannerTossers.ftn_bso.binkp.inbound.enabled': {
         type: 'boolean',
         description: 'Listen for inbound BinkP sessions.',
+    },
+    //  The optional TLS (binkps) listener. config_default.js only has it as a
+    //  comment, so every key the listener reads (core/scanner_tossers/binkp.js,
+    //  LISTENER_BOUND_KEYS) is declared here. The port is 0-able like
+    //  inbound.port and defaults to 24555 in code.
+    //  closed: these are every key it reads, so a typo is reported
+    'scannerTossers.ftn_bso.binkp.inbound.tls': { type: 'object', closedKeys: true },
+    'scannerTossers.ftn_bso.binkp.inbound.tls.enabled': {
+        type: 'boolean',
+        description: 'Also listen for BinkP sessions over TLS (binkps).',
+    },
+    'scannerTossers.ftn_bso.binkp.inbound.tls.port': Object.assign({}, PORT, {
+        min: 0,
+        description:
+            'Inbound BinkP TLS port; 24555 if unset. 0 listens on any free port (for testing).',
+    }),
+    'scannerTossers.ftn_bso.binkp.inbound.tls.certFile': {
+        type: 'string',
+        description: 'Path to the PEM certificate for the TLS listener.',
+    },
+    'scannerTossers.ftn_bso.binkp.inbound.tls.keyFile': {
+        type: 'string',
+        description: 'Path to the PEM private key for the TLS listener.',
     },
     //  null and '' both turn the pull cycle off: _startPullSchedule() in
     //  core/scanner_tossers/binkp.js starts nothing for a falsy schedule, and
@@ -743,6 +907,27 @@ module.exports = {
     'contentServers.nntp.nntp.port': PORT,
     'contentServers.nntp.nntps.port': PORT,
     'contentServers.nntp.allowPosts': { type: 'boolean' },
+    'contentServers.nntp.maxArticleLength': {
+        type: 'number',
+        min: 0,
+        integer: true,
+        description:
+            'Longest article, in bytes with headers, a POST may send; longer ones get 441. 0 for no limit; values below 16384 are taken as a mistake and the default (1048576) is used.',
+    },
+    'contentServers.nntp.idleTimeoutSeconds': {
+        type: 'number',
+        min: 0,
+        max: 2147483,
+        description:
+            'Seconds after which a connection that has sent nothing and taken nothing is closed; 0 never closes it. 180 to 2147483.',
+    },
+    'contentServers.nntp.maxLineLength': {
+        type: 'number',
+        integer: true,
+        min: 1024,
+        description:
+            'Longest line, in bytes, accepted from a client; a longer line closes the connection.',
+    },
     //
     //  Documented at config_default.js:435 as confTag -> [ areaTag, ... ].
     //  Its default is {}, so it is also one of the untyped nodes below.
@@ -1031,6 +1216,16 @@ module.exports = {
         description:
             "The board's rooms, published from its account for hubs that let the board add rooms, which host them as places of their own behind one door: each { name (its id: 1 to 24 lower-case letters, digits or '-'), title, description, size ([ across, deep ] in metres), spots ({ 'exit:east': [ x, z ] }), exits ([ { name, to: another of these rooms' names } ]) }, and the one room that is the way in also door ({ name: the door's name in the hub's place }); portals (optional: up to 5 [ { name, title, description, menu } ], ways into the board's text worlds, each opening its terminal; menu, optional and not published, is a menu here where someone the hub signs on through that portal starts; outsiders, optional, is what the hub does for someone the room keeps out who tries the portal: 'join' shows them this board's front door, 'refuse' (the default) only tells them no); enter (optional) says who may go in, up to 10 sets of people as the hub reads them: 'board:coolbbs', a DID, or a Bluesky list of the board's own account ('list:at://...'), each with ?accountDays=N and the like. Public. Needs the board account to allow rooms: connect it again if it was connected before they were asked for.",
     },
+    'atProto.publishing.looks': {
+        openMap: true,
+        description:
+            "The board's own looks, by slot, worn by hubs in place of their defaults: door, gate, portal, board, person, mob, object or object:<type> (a .glb), floor and wall (a PNG or JPEG), sound (an Ogg file). Each a path, absolute or relative to the board's directory, or an object with the path and a credit. Listed in the board's manifest.",
+    },
+    'atProto.publishing.gallery': {
+        type: 'string',
+        description:
+            "The board's gallery: the path of its top gallery.hjson, absolute or relative to the board's directory, in the folder that holds its models. It and the galleries it includes (in that folder, 6 deep, at most 64 files of 256 KB) are listed in the board's manifest, and hubs show the board's models in its order, under its headings. Not set: no gallery.",
+    },
     'atProto.publishing.models.maxBytes': {
         type: 'number',
         min: 1,
@@ -1168,6 +1363,19 @@ module.exports = {
     'chatServers.mrc.infoSysop': { type: 'string' },
     'chatServers.mrc.infoTelnet': { type: 'string' },
     'chatServers.mrc.infoWeb': { type: 'string' },
+
+    //  ── Sysop chat ───────────────────────────────────────────────────────
+    'sysopChat.pageAlert': {
+        type: 'string',
+        enum: ['bel', 'none', 'command'],
+        description:
+            "What a page does on the sysop's side: BEL to sysop terminals, nothing, or run pageAlertCommand.",
+    },
+    'sysopChat.pageAlertCommand': {
+        type: 'string',
+        description:
+            'Program and arguments run, without a shell, when pageAlert is command. Shell syntax is refused; a script reading the ENIG_PAGE_* environment variables is recommended.',
+    },
 
     //  ── Miscellaneous open maps ──────────────────────────────────────────
     fileTypes: { openMap: true }, //  keyed by MIME type

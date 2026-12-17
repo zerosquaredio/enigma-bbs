@@ -1564,7 +1564,7 @@
                             maxLength: @config:users.webMax
                         }
                         ME8: {
-                            maskPattern: "##"
+                            maskPattern: "###"
                             argName: termHeight
                             validate: @systemMethod:validateNonEmpty
                         }

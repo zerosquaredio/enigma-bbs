@@ -19,65 +19,10 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const paths = require('path');
-const hjson = require('hjson');
-const { spawn } = require('child_process');
+const { fork } = require('child_process');
+const { freePort, writeInstance } = require('./instance');
 
 const REPO_ROOT = paths.join(__dirname, '..', '..');
-
-function freePort() {
-    return new Promise((resolve, reject) => {
-        const srv = net.createServer();
-        srv.unref();
-        srv.on('error', reject);
-        srv.listen(0, '127.0.0.1', () => {
-            const { port } = srv.address();
-            srv.close(() => resolve(port));
-        });
-    });
-}
-
-function writeInstance(dir, port) {
-    const configDir = paths.join(dir, 'config');
-    ['config', 'security', 'db/mods', 'logs', 'drop', 'mail'].forEach(d =>
-        fs.mkdirSync(paths.join(dir, d), { recursive: true })
-    );
-
-    fs.writeFileSync(paths.join(configDir, 'menu.hjson'), '{ menus: {}, prompts: {} }\n');
-
-    const config = {
-        general: {
-            boardName: 'Shutdown Test',
-            menuFile: paths.join(configDir, 'menu.hjson'),
-            achievementFile: paths.join(REPO_ROOT, 'config', 'achievements.hjson'),
-        },
-        paths: {
-            config: configDir + paths.sep,
-            security: paths.join(dir, 'security') + paths.sep,
-            db: paths.join(dir, 'db') + paths.sep,
-            modsDb: paths.join(dir, 'db', 'mods') + paths.sep,
-            logs: paths.join(dir, 'logs') + paths.sep,
-            dropFiles: paths.join(dir, 'drop') + paths.sep,
-            emailInbound: paths.join(dir, 'mail') + paths.sep,
-        },
-        loginServers: {
-            telnet: { enabled: true, port, address: '127.0.0.1' },
-            ssh: { enabled: false },
-            webSocket: { ws: { enabled: false }, wss: { enabled: false } },
-        },
-        contentServers: {
-            web: { http: { enabled: false }, https: { enabled: false } },
-            gopher: { enabled: false },
-            nntp: { nntp: { enabled: false }, nntps: { enabled: false } },
-        },
-        chatServers: { mrc: { enabled: false } },
-    };
-
-    fs.writeFileSync(
-        paths.join(configDir, 'config.hjson'),
-        hjson.stringify(config, { emitRootBraces: true, space: 4, eol: '\n' })
-    );
-    return configDir + paths.sep;
-}
 
 //  A new caller on |port|: resolves with how the connection ended (an error
 //  code, or 'closed') and how many bytes the server sent first. A caller the
@@ -101,15 +46,14 @@ function probe(port) {
     });
 }
 
-//  Start ./main.js, wait for "System started!", send |signal|, and resolve
-//  with what it printed, how it exited, and how long that took. As soon as
-//  it says it is shutting down, a new caller tries to connect: |probe| is
-//  what that caller got.
+//  Start ./main.js through shutdown_instance.js. Wait for "System started!",
+//  send |signal|, and report the output, exit status and elapsed time.
+//  The child asks for a new caller once it has stopped listening.
 function startAndStop(configDir, signal, port) {
     return new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, ['main.js', '--config', configDir], {
+        const child = fork('test/live/shutdown_instance.js', ['--config', configDir], {
             cwd: REPO_ROOT,
-            stdio: ['ignore', 'pipe', 'pipe'],
+            silent: true,
         });
         let output = '';
         let signalledAt = null;
@@ -126,10 +70,11 @@ function startAndStop(configDir, signal, port) {
                 signalledAt = Date.now();
                 child.kill(signal);
             }
-            if (probed === null && output.includes('Shutting down...')) {
-                probed = probe(port);
-            }
         };
+        child.once('message', async () => {
+            probed = await probe(port);
+            child.send('done');
+        });
         child.stdout.setEncoding('utf8').on('data', onData);
         child.stderr.setEncoding('utf8').on('data', onData);
 
@@ -137,9 +82,7 @@ function startAndStop(configDir, signal, port) {
         child.on('exit', (code, sig) => {
             clearTimeout(giveUp);
             const ms = signalledAt === null ? null : Date.now() - signalledAt;
-            Promise.resolve(probed).then(probe => {
-                resolve({ output, code, signal: sig, ms, probe });
-            });
+            resolve({ output, code, signal: sig, ms, probe: probed });
         });
     });
 }
@@ -170,7 +113,7 @@ describe('shutdown on a signal (live)', function () {
             before(async () => {
                 dir = fs.mkdtempSync(paths.join(os.tmpdir(), 'enigma-shutdown-'));
                 const port = await freePort();
-                const configDir = writeInstance(dir, port);
+                const configDir = writeInstance(dir, port, 'Shutdown Test');
                 result = await startAndStop(configDir, signal, port);
             });
 
@@ -216,11 +159,6 @@ describe('shutdown on a signal (live)', function () {
             });
 
             it('turns away a caller who connects once the shutdown has begun', () => {
-                //  The listener closes in the same tick that prints "Shutting
-                //  down...". The kernel may still complete the caller's
-                //  handshake just before that and then reset it, so what
-                //  shows the caller was never taken on is that the server
-                //  sent nothing
                 assert.ok(result.probe, 'never probed');
                 const { how, bytes } = result.probe;
                 assert.equal(bytes, 0, `the server took the caller on (${how})`);

@@ -16,6 +16,7 @@ const Module = require('module');
 const Database = require('better-sqlite3');
 const _ = require('lodash');
 const ssh2 = require('ssh2');
+const { generateKeys } = require('./helpers/ssh_keys.js');
 
 const configModule = require('../core/config.js');
 const configDefault = require('../core/config_default.js');
@@ -38,27 +39,6 @@ const FreshPaths = [
     '../core/stat_log.js',
 ].map(p => require.resolve(p));
 const UserLoginPath = FreshPaths[2];
-
-//
-//  ssh2's generateKeyPairSync() now and then writes a key it cannot read
-//  back (about 1 ed25519 key in 270 has a 31 byte public key): those are
-//  thrown away for another.
-//
-function generateKeys(type, opts) {
-    for (let tries = 0; tries < 50; ++tries) {
-        const keys = ssh2.utils.generateKeyPairSync(type, opts);
-        const pub = ssh2.utils.parseKey(keys.public);
-        const priv = ssh2.utils.parseKey(keys.private);
-        if (
-            !(pub instanceof Error) &&
-            !(priv instanceof Error) &&
-            pub.getPublicSSH().equals(priv.getPublicSSH())
-        ) {
-            return keys;
-        }
-    }
-    throw new Error(`could not generate a usable ${type} key`);
-}
 
 function makeLog() {
     const entries = [];
@@ -775,6 +755,7 @@ describe('SSH public key authentication', function () {
         const RightPass = 'right-pass';
         let passProps;
         let derives;
+        let standIns;
         let savedDerive;
 
         before(done => {
@@ -793,9 +774,16 @@ describe('SSH public key authentication', function () {
 
         beforeEach(() => {
             derives = 0;
+            standIns = 0;
             savedDerive = User.generatePasswordDerivedKey;
             User.generatePasswordDerivedKey = (...args) => {
-                ++derives;
+                //  apart: the stand-in a password login refused before its
+                //  check derives, so it takes as long (#1179)
+                if (User.unknownUserSalt() === args[1]) {
+                    ++standIns;
+                } else {
+                    ++derives;
+                }
                 return savedDerive.apply(User, args);
             };
         });
@@ -951,6 +939,7 @@ describe('SSH public key authentication', function () {
                     );
                     assert.deepEqual(refusal.prompts, []);
                     assert.equal(derives, 0, 'no password was checked');
+                    assert.equal(standIns, 2, 'one stand-in each');
                     assert.equal(
                         getProp(user.userId, UserProps.FailedLoginAttempts),
                         undefined
@@ -998,6 +987,7 @@ describe('SSH public key authentication', function () {
             assert.ok(wrong.methodsLeft[0].includes('password'));
             assert.equal(wrong.serverClosed, false);
             assert.equal(derives, 1);
+            assert.equal(standIns, 0);
             assert.equal(getProp(user.userId, UserProps.FailedLoginAttempts), '1');
         });
 
@@ -1432,6 +1422,7 @@ describe('SSH public key authentication', function () {
         let passProps;
         let track;
         let saved;
+        let derive;
 
         before(done => {
             User.generatePasswordDerivedKeyAndSalt(RightPass, (err, info) => {
@@ -1448,11 +1439,43 @@ describe('SSH public key authentication', function () {
         });
 
         beforeEach(() => {
-            track = { started: 0, inFlight: 0, maxInFlight: 0 };
+            //
+            //  started: logins (authenticateFactor1() calls). derived:
+            //  passwords actually hashed. A login replaced before its
+            //  password is hashed is given up on as no attempt, and counts
+            //  as no failure; whether that happens depends on how the
+            //  client's packets arrive (one read or several, #1323), so
+            //  failures are compared with |derived|, not |started|.
+            //  onDerive(password), when set, is called as a password's
+            //  derivation is asked for, the login well under way.
+            //
+            track = {
+                started: 0,
+                inFlight: 0,
+                maxInFlight: 0,
+                derived: 0,
+                onDerive: null,
+            };
             saved = {
                 authenticateFactor1: User.prototype.authenticateFactor1,
                 derive: User.generatePasswordDerivedKey,
                 disconnect: config.users.failedLogin.disconnect,
+            };
+            derive = saved.derive;
+            User.generatePasswordDerivedKey = function (password, salt, options, cb) {
+                if ('function' === typeof options) {
+                    cb = options;
+                    options = User.PBKDF2;
+                }
+                if (track.onDerive) {
+                    track.onDerive(password);
+                }
+                return derive.call(User, password, salt, options, (err, dk) => {
+                    if (!err) {
+                        track.derived += 1;
+                    }
+                    return cb(err, dk);
+                });
             };
             User.prototype.authenticateFactor1 = function (authInfo, cb) {
                 track.started += 1;
@@ -1473,7 +1496,7 @@ describe('SSH public key authentication', function () {
 
         //  the right password's check takes |ms| longer
         const slowRightPassword = ms => {
-            User.generatePasswordDerivedKey = function (...args) {
+            derive = function (...args) {
                 if (RightPass === args[0]) {
                     return setTimeout(() => saved.derive.apply(User, args), ms);
                 }
@@ -1536,16 +1559,23 @@ describe('SSH public key authentication', function () {
             const user = passwordUser();
             slowRightPassword(300);
             const result = await keyboardLogin(user.username, (n, finish, proto) => {
-                finish([RightPass]);
                 if (1 === n) {
-                    //  at once, another request: ssh2 drops the first
-                    proto.authKeyboard(user.username);
+                    //  another request once the password is being checked:
+                    //  ssh2 drops the first. Sent from the check itself, so
+                    //  it comes during it however the packets are framed
+                    //  (#1323)
+                    track.onDerive = () => {
+                        track.onDerive = null;
+                        proto.authKeyboard(user.username);
+                    };
                 }
+                finish([RightPass]);
             });
             //  the held request, asked for its password, logs in as any
             assertLoggedIn(result, user);
             assert.equal(result.prompts, 2);
             assert.equal(track.started, 2);
+            assert.equal(track.derived, 2, 'both passwords checked');
             assert.equal(track.maxInFlight, 1, 'one login at a time');
             assert.equal(loginEvents().length, 1, 'the second request only');
             //  the first: given up on, as nobody
@@ -1559,6 +1589,37 @@ describe('SSH public key authentication', function () {
                         'ip' in e.obj
                 ),
                 'logged at warn'
+            );
+        });
+
+        it('a right password replaced in the same read is never checked; the held request is answered after it', async () => {
+            const user = passwordUser();
+            const result = await keyboardLogin(
+                user.username,
+                (n, finish, proto, sshClient) => {
+                    if (1 !== n) {
+                        return finish([RightPass]);
+                    }
+                    //  the answer and another request in one write, so the
+                    //  server reads them together, as it can on any
+                    //  connection (#1323): the request comes before the
+                    //  password is hashed
+                    sshClient._sock.cork();
+                    finish([RightPass]);
+                    proto.authKeyboard(user.username);
+                    process.nextTick(() => sshClient._sock.uncork());
+                }
+            );
+            assertLoggedIn(result, user);
+            assert.equal(result.prompts, 2);
+            assert.equal(track.derived, 1, 'the held request only');
+            assert.equal(track.maxInFlight, 1, 'one login at a time');
+            assert.equal(loginEvents().length, 1, 'the second request only');
+            assert.ok(
+                result.serverClient.connectLog.entries.some(e =>
+                    /moved on before its password was checked/.test(e.msg)
+                ),
+                'logged'
             );
         });
 
@@ -1685,11 +1746,16 @@ describe('SSH public key authentication', function () {
             });
             assertNoLogin(result);
             assert.equal(track.maxInFlight, 1, 'one login at a time');
-            assert.ok(track.started <= 3, `${track.started} logins`);
-            //  each one counted, the replaced ones too
+            //  a login replaced before its password was hashed is no
+            //  attempt (that depends on how the answers arrive, #1323)
+            assert.ok(
+                track.derived >= 1 && track.derived <= 3,
+                `${track.derived} passwords checked`
+            );
+            //  each one checked counted, the replaced ones too
             assert.equal(
                 getProp(user.userId, UserProps.FailedLoginAttempts),
-                String(track.started)
+                String(track.derived)
             );
         });
 

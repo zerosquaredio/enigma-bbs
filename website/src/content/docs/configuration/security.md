@@ -21,7 +21,7 @@ Unlike in the golden era of BBSing, modern Internet-connected systems are prone 
   ```
 * **Restrict the SSH private key itself** in the same way:
   ```bash
-  chmod 600 /path/to/enigma-bbs/config/ssh_private_key.pem
+  chmod 600 /path/to/enigma-bbs/config/security/ssh_private_key.pem
   ```
 * Do not commit `config.hjson` to version control. Add it to `.gitignore` if you track your configuration in git.
 * Limit OS-level read access to backup archives that include the config directory.
@@ -69,6 +69,9 @@ See [Configuration Files — Secret Files](config-files.md#secret-files) for the
 :::caution
 If `privateKeyPass` is left blank in your config, the SSH host key will be used without a passphrase. This is acceptable if the key file itself is properly permission-restricted and the host is otherwise secured.
 :::
+
+## User Names
+A new user name, whether chosen at sign-up or set with `oputil user rename`, must match `users.usernamePattern`. The default allows letters, digits, spaces and the symbols `~!@#$%^&*()-_+.`, but rejects a name that starts with a dash (`-`). Existing accounts are not checked again. If you set your own `users.usernamePattern`, it replaces the default, so add `(?!-)` after the `^` if you want the same rule.
 
 ## Failed Login Limits
 Three limits under `users.failedLogin` slow down password guessing. All are on by default:
@@ -130,6 +133,8 @@ Serving 2FA/OTP registration links over insecure (HTTP) can expose secrets inten
 
 #### Failed Codes and Account Lock
 A wrong one-time password or backup code counts toward `users.failedLogin` just as a wrong password does: after `disconnect` failures the caller is disconnected, and after `lockAccount` failed logins in a row (passwords and codes together) the account is locked. While it is locked, the code prompt answers "locked" whatever is entered, without checking it. For an account with 2FA/OTP, the failed login count, and a lock that has run out (`autoUnlockMinutes`), are cleared only once the code checks out, not by the password alone. An email password reset leaves the count and any lock of such an account as they are, since it proves nothing about the second factor; the lock runs out as usual, or the sysop can clear it with `./oputil.js user activate USERNAME`.
+
+Each code is good once. A time-based code (TOTP, Google Authenticator) is valid for its 30 second time step, but once one has been accepted for an account, a code for that step or an earlier one is refused, as [RFC 6238 section 5.2](https://tools.ietf.org/html/rfc6238#section-5.2) asks; such a code counts as a wrong one. The code that confirms a 2FA registration counts as used. One exception: if the step last accepted is ahead of the server's clock (the clock ran fast and was set back), a right code is refused without counting as a failed login, and a warning is logged, until the clock catches up; backup codes still work meanwhile. Backup codes are used up when used.
 
 #### Recovery
 In the situation that a user loses their 2FA/OTP device (such as a lost phone with Google Auth), there are some options:

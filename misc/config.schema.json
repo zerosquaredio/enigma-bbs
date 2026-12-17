@@ -157,9 +157,9 @@
                     "default": 16
                 },
                 "usernamePattern": {
-                    "description": "Regular expression, as a string, that a new user name must match.",
+                    "description": "Regular expression, as a string, that a new user name must match. The default rejects a name that starts with a dash.",
                     "type": "string",
-                    "default": "^[A-Za-z0-9~!@#$%^&*()\\-\\_+ .]+$"
+                    "default": "^(?!-)[A-Za-z0-9~!@#$%^&*()\\-\\_+ .]+$"
                 },
                 "passwordMin": {
                     "type": "number",
@@ -1449,6 +1449,25 @@
                                 }
                             }
                         },
+                        "maxArticleLength": {
+                            "description": "Longest article, in bytes with headers, a POST may send; longer ones get 441. 0 for no limit; values below 16384 are taken as a mistake and the default (1048576) is used.",
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 1048576
+                        },
+                        "maxLineLength": {
+                            "description": "Longest line, in bytes, accepted from a client; a longer line closes the connection.",
+                            "type": "integer",
+                            "minimum": 1024,
+                            "default": 16384
+                        },
+                        "idleTimeoutSeconds": {
+                            "description": "Seconds after which a connection that has sent nothing and taken nothing is closed; 0 never closes it. 180 to 2147483.",
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 2147483,
+                            "default": 600
+                        },
                         "nntp": {
                             "type": "object",
                             "properties": {
@@ -1591,10 +1610,17 @@
                     "default": 5
                 },
                 "pageAlert": {
+                    "description": "What a page does on the sysop's side: BEL to sysop terminals, nothing, or run pageAlertCommand.",
                     "type": "string",
+                    "enum": [
+                        "bel",
+                        "none",
+                        "command"
+                    ],
                     "default": "bel"
                 },
                 "pageAlertCommand": {
+                    "description": "Program and arguments run, without a shell, when pageAlert is command. Shell syntax is refused; a script reading the ENIG_PAGE_* environment variables is recommended.",
                     "type": "string",
                     "default": ""
                 }
@@ -1775,7 +1801,11 @@
                             "type": "boolean",
                             "default": false
                         },
-                        "looks": {},
+                        "looks": {
+                            "description": "The board's own looks, by slot, worn by hubs in place of their defaults: door, gate, portal, board, person, mob, object or object:<type> (a .glb), floor and wall (a PNG or JPEG), sound (an Ogg file). Each a path, absolute or relative to the board's directory, or an object with the path and a credit. Listed in the board's manifest.",
+                            "type": "object",
+                            "additionalProperties": true
+                        },
                         "models": {
                             "type": "object",
                             "properties": {
@@ -1902,6 +1932,10 @@
                             },
                             "additionalProperties": false
                         },
+                        "gallery": {
+                            "description": "The board's gallery: the path of its top gallery.hjson, absolute or relative to the board's directory, in the folder that holds its models. It and the galleries it includes (in that folder, 6 deep, at most 64 files of 256 KB) are listed in the board's manifest, and hubs show the board's models in its order, under its headings. Not set: no gallery.",
+                            "type": "string"
+                        },
                         "objects": {
                             "description": "The board's live objects, published from its account for hubs that run them: each { name (its key: letters, digits, '.', '_', '~', '-'), title, program (a path to its .wasm module, itself published as a program under atProto.publishing.assets, or { sha256, did } for another account's), input (an object, at most 1 KB, given to the program: { name: 'Berlin' } for the weather, say), interval (seconds between updates, 600 if not given; a hub may make it longer), who (optional: { ACTION: [ up to 10 sets of people ] }, who may use each action, in place of its program's level) }. Public, the input too. Needs the board account to allow live objects: connect it again if it was connected before they were asked for.",
                             "type": "array"
@@ -2018,6 +2052,31 @@
                                 "type": "string"
                             },
                             "default": []
+                        }
+                    },
+                    "patternProperties": {
+                        "^_": true
+                    },
+                    "additionalProperties": false
+                },
+                "backup": {
+                    "type": "object",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean",
+                            "default": true
+                        },
+                        "path": {
+                            "type": "string",
+                            "default": ""
+                        },
+                        "checkMinutes": {
+                            "type": "number",
+                            "default": 10
+                        },
+                        "keepDays": {
+                            "type": "number",
+                            "default": 14
                         }
                     },
                     "patternProperties": {
@@ -2416,6 +2475,12 @@
                             "type": "number",
                             "default": 5000
                         },
+                        "maxMessageLength": {
+                            "description": "Longest message body, in bytes, imported from a packet; longer ones are logged, skipped and the packet copied to the reject directory. 0 for no limit; values below 16384 are taken as a mistake and the default (1048576) is used.",
+                            "type": "integer",
+                            "minimum": 0,
+                            "default": 1048576
+                        },
                         "packetTargetByteSize": {
                             "description": "Start a new packet once the current one passes this size.",
                             "type": "number",
@@ -2541,6 +2606,33 @@
                                         "address": {
                                             "type": "string",
                                             "default": "0.0.0.0"
+                                        },
+                                        "tls": {
+                                            "type": "object",
+                                            "properties": {
+                                                "certFile": {
+                                                    "description": "Path to the PEM certificate for the TLS listener.",
+                                                    "type": "string"
+                                                },
+                                                "enabled": {
+                                                    "description": "Also listen for BinkP sessions over TLS (binkps).",
+                                                    "type": "boolean"
+                                                },
+                                                "keyFile": {
+                                                    "description": "Path to the PEM private key for the TLS listener.",
+                                                    "type": "string"
+                                                },
+                                                "port": {
+                                                    "description": "Inbound BinkP TLS port; 24555 if unset. 0 listens on any free port (for testing).",
+                                                    "type": "number",
+                                                    "minimum": 0,
+                                                    "maximum": 65535
+                                                }
+                                            },
+                                            "patternProperties": {
+                                                "^_": true
+                                            },
+                                            "additionalProperties": false
                                         }
                                     },
                                     "patternProperties": {
@@ -2658,6 +2750,147 @@
                                         ]
                                     }
                                 ]
+                            }
+                        }
+                    },
+                    "patternProperties": {
+                        "^_": true
+                    },
+                    "additionalProperties": false
+                },
+                "qwk_net": {
+                    "type": "object",
+                    "properties": {
+                        "paths": {
+                            "type": "object",
+                            "properties": {
+                                "inbound": {
+                                    "type": "string",
+                                    "$comment": "Default: <installation directory>/mail/qwk_in/"
+                                },
+                                "outbound": {
+                                    "type": "string",
+                                    "$comment": "Default: <installation directory>/mail/qwk_out/"
+                                },
+                                "reject": {
+                                    "type": "string",
+                                    "$comment": "Default: <installation directory>/mail/qwk_reject/"
+                                }
+                            },
+                            "patternProperties": {
+                                "^_": true
+                            },
+                            "additionalProperties": false
+                        },
+                        "schedule": {
+                            "type": "object",
+                            "properties": {
+                                "import": {
+                                    "description": "When to toss hub packets: a schedule ('every 1 hours') and/or '@watch:PATH'.",
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "export": {
+                                    "description": "When to write reply packets: a schedule ('every 1 hours') and/or '@immediate'.",
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "poll": {
+                                    "description": "When to exchange packets over FTP with the hubs that have 'ftp' ('every 3 hours').",
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                }
+                            },
+                            "patternProperties": {
+                                "^_": true
+                            },
+                            "additionalProperties": false
+                        },
+                        "hubs": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                    "qwkId": {
+                                        "description": "This board's QWK-ID on the hub (loop check, ExportedFrom, the FTP user name by default). 1-8 letters and digits, starting with a letter.",
+                                        "type": "string",
+                                        "pattern": "^[A-Za-z][A-Za-z0-9]{0,7}$"
+                                    },
+                                    "domain": {
+                                        "description": "Domain for the Message-IDs of exported messages; default the QWK-ID.",
+                                        "type": "string"
+                                    },
+                                    "archiveFormat": {
+                                        "type": "string"
+                                    },
+                                    "qwke": {
+                                        "type": "boolean"
+                                    },
+                                    "headersDat": {
+                                        "type": "boolean"
+                                    },
+                                    "ftp": {
+                                        "description": "Exchange packets with the hub over FTP (passive, binary). Without tls, plain FTP: the password and the packets travel unencrypted.",
+                                        "type": "object",
+                                        "properties": {
+                                            "host": {
+                                                "type": "string"
+                                            },
+                                            "port": {
+                                                "type": "number"
+                                            },
+                                            "username": {
+                                                "description": "Default: qwkId.",
+                                                "type": "string"
+                                            },
+                                            "password": {
+                                                "description": "Better as '@file:' or '@environment:' than in the file.",
+                                                "type": "string"
+                                            },
+                                            "timeoutSeconds": {
+                                                "description": "Silence allowed on a connection, and the deadline of a command's reply. Default 60.",
+                                                "type": "number",
+                                                "minimum": 1
+                                            },
+                                            "pollTimeoutSeconds": {
+                                                "description": "Deadline of a whole poll: past it the connection is dropped. Default 1800.",
+                                                "type": "number",
+                                                "minimum": 1
+                                            },
+                                            "maxPacketMegabytes": {
+                                                "description": "Largest hub packet fetched; a larger one is aborted. Default 50.",
+                                                "type": "number",
+                                                "minimum": 1
+                                            },
+                                            "tls": {
+                                                "description": "Explicit FTPS (AUTH TLS): the password, the commands and the packets encrypted. Default false.",
+                                                "type": "boolean"
+                                            },
+                                            "tlsServerName": {
+                                                "description": "The name the hub's certificate must carry, when not the host's.",
+                                                "type": "string"
+                                            },
+                                            "tlsAllowInvalidCertificate": {
+                                                "description": "Accept a certificate that cannot be verified (self-signed, expired, another name): encrypted, but anyone on the path can pose as the hub. Default false.",
+                                                "type": "boolean"
+                                            }
+                                        },
+                                        "patternProperties": {
+                                            "^_": true
+                                        },
+                                        "additionalProperties": false
+                                    }
+                                },
+                                "patternProperties": {
+                                    "^_": true
+                                },
+                                "additionalProperties": false
                             }
                         }
                     },
@@ -2991,6 +3224,11 @@
                         "^_": true
                     },
                     "additionalProperties": false
+                },
+                "traceUserKeyboardInput": {
+                    "description": "Log every key a user presses at trace, passwords included. For debugging input only; never leave it on.",
+                    "type": "boolean",
+                    "default": false
                 }
             },
             "patternProperties": {
@@ -3149,10 +3387,25 @@
                     "properties": {
                         "areas": {
                             "type": "object",
-                            "additionalProperties": true
+                            "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                    "conference": {
+                                        "description": "QWK conference number of this area.",
+                                        "type": "integer",
+                                        "minimum": 0
+                                    },
+                                    "hub": {
+                                        "description": "QWK network: the hub (its QWK-ID, a key of scannerTossers.qwk_net.hubs) this area is exchanged with. Needed with more than one hub.",
+                                        "type": "string"
+                                    }
+                                }
+                            }
                         },
                         "bbsID": {
-                            "type": "string"
+                            "description": "This board's QWK-ID: names its QWK packets and the messages file in them. 1-8 letters and digits, starting with a letter.",
+                            "type": "string",
+                            "pattern": "^[A-Za-z][A-Za-z0-9]{0,7}$"
                         }
                     },
                     "patternProperties": {

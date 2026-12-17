@@ -187,6 +187,45 @@ describe('config validation: false positives', () => {
         );
     });
 
+    describe('BinkP inbound.tls (#1202)', () => {
+        const tls = t => ({
+            scannerTossers: { ftn_bso: { binkp: { inbound: { tls: t } } } },
+        });
+        const where = i => `${i.path}:${i.code}`;
+        const P = 'scannerTossers.ftn_bso.binkp.inbound.tls';
+
+        it('accepts every key the TLS listener reads', () => {
+            for (const port of [24555, 0]) {
+                const issues = validate(
+                    tls({
+                        enabled: true,
+                        port,
+                        certFile: '/etc/binkp.crt',
+                        keyFile: '/etc/binkp.key',
+                    })
+                );
+                assert.deepEqual(issues, [], `port ${port}`);
+            }
+        });
+
+        it('still reports a misspelled TLS key', () => {
+            const issues = validate(tls({ enabled: true, certfile: '/etc/binkp.crt' }));
+            assert.deepEqual(issues.map(where), [
+                `${P}.certfile:${IssueCodes.UnknownKey}`,
+            ]);
+            assert.equal(issues[0].suggestion, 'certFile');
+        });
+
+        it('checks the type and range of the TLS values', () => {
+            const issues = validate(tls({ enabled: 'yes', port: 70000, keyFile: 5 }));
+            assert.deepEqual(issues.map(i => i.path).sort(), [
+                `${P}.enabled`,
+                `${P}.keyFile`,
+                `${P}.port`,
+            ]);
+        });
+    });
+
     it('leaves an underscore-prefixed block alone', () => {
         //  "_snips" is a long standing convention for fragments that
         //  @reference: points at -- scratch space, not configuration
@@ -337,6 +376,50 @@ describe('config validation: values', () => {
         assert.equal(issue.code, IssueCodes.TypeMismatch);
         assert.equal(describeIssue(issue).message, 'expected integer, got number');
         assert.deepEqual(validateConfig({}, { count: 3 }, schema), []);
+    });
+
+    it('enforces a pattern meta declares, saying the form in words', () => {
+        const schema = buildSchema(
+            { id: 'A1' },
+            { id: { pattern: '^[A-Z][0-9]$', patternHint: 'a letter, then a digit' } }
+        );
+        const [issue] = validateConfig({}, { id: 'A12' }, schema);
+        assert.equal(issue.code, IssueCodes.InvalidFormat);
+        assert.equal(issue.severity, Severity.Error);
+        assert.equal(
+            describeIssue(issue).message,
+            '"A12" is not valid here: a letter, then a digit'
+        );
+        assert.deepEqual(validateConfig({}, { id: 'B7' }, schema), []);
+    });
+
+    it('checks the QWK-ID (#1357): 1-8 letters and digits, starting with a letter', () => {
+        const qwk = bbsID => ({ messageNetworks: { qwk: { bbsID } } });
+        ['SEALINK', 'vert', 'A', 'BBS12345'].forEach(id =>
+            assert.deepEqual(validate(qwk(id)), [], id)
+        );
+        ['TOOLONGID', 'MY BBS', 'MY.BBS', '1BBS', '', 'SEA_LINK'].forEach(id => {
+            const issues = validate(qwk(id));
+            assert.deepEqual(codes(issues), [IssueCodes.InvalidFormat], id);
+            assert.equal(issues[0].path, 'messageNetworks.qwk.bbsID');
+        });
+    });
+
+    it("checks a QWK network hub's qwkId the same way", () => {
+        const hub = qwkId => ({
+            scannerTossers: { qwk_net: { hubs: { VERT: { qwkId } } } },
+        });
+        ['SEALINK', 'mybbs'].forEach(id => assert.deepEqual(validate(hub(id)), [], id));
+        ['TOOLONGID', 'MY BBS', '1BBS', ''].forEach(id => {
+            const issues = validate(hub(id));
+            assert.deepEqual(codes(issues), [IssueCodes.InvalidFormat], id);
+            assert.equal(issues[0].path, 'scannerTossers.qwk_net.hubs.VERT.qwkId');
+        });
+    });
+
+    it('leaves an @ spec alone rather than checking its form', () => {
+        const qwk = { messageNetworks: { qwk: { bbsID: '@environment:QWK_ID' } } };
+        assert.deepEqual(validate(qwk), []);
     });
 
     it('says nothing about a node whose default carried no type', () => {

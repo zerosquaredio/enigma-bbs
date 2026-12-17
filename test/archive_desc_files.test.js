@@ -394,6 +394,27 @@ describe('Description files in uploaded archives', function () {
             });
         });
 
+        it('keeps the line breaks of a multi-line description from an info tool (#1376)', done => {
+            const data = [
+                'Line one',
+                'Line two',
+                '',
+                'A longer line that does not fit in forty-five columns',
+                'The end',
+            ].join('\r\n');
+            const archive = writeFlat([{ name: 'docs/manual.pdf', data: `${data}\r\n` }]);
+            scan(archive, done, fileEntry => {
+                assert.deepEqual(fileEntry.desc.split('\n'), [
+                    'Line one',
+                    'Line two',
+                    '',
+                    'A longer line that does not fit in forty-five',
+                    'columns',
+                    'The end',
+                ]);
+            });
+        });
+
         //  any other lone entry still goes to its file type's info extractor
         ['7z', 'rar', 'zip', 'tar.gz'].forEach(ext => {
             it(`finds a lone docs/manual.pdf in a ${ext}`, function (done) {
@@ -554,6 +575,77 @@ describe('Description files in uploaded archives', function () {
                 assertNotRead(fileEntry);
                 assert.equal(fileEntry.descSrc, 'fileName');
                 assert.ok(fileEntry.desc, 'has a description');
+            });
+        });
+    });
+
+    //  #1109: a description file's SAUCE record is not part of the description
+    describe('a description file with a SAUCE record', () => {
+        //  CP437 text, then a record whose FileSize and TInfo2 hold a 0x1A,
+        //  as in the field reports: a search for the marker cut inside it
+        const diz = Buffer.from([
+            ...Buffer.from('From the DIZ\r\n', 'latin1'),
+            0xb0,
+            0xb1,
+            0xb2,
+            0xdb,
+        ]);
+        const sauceRecord = () => {
+            const rec = Buffer.alloc(128, 0);
+            rec.write('SAUCE00', 0, 'latin1');
+            rec.write('A Title'.padEnd(35, ' '), 7, 'latin1');
+            rec.writeUInt32LE(0x00000c1a, 90); //  FileSize: 1A 0C 00 00
+            rec[94] = 1; //  Character
+            rec[95] = 1; //  ANSi
+            rec.writeUInt16LE(80, 96);
+            rec.writeUInt16LE(26, 98); //  0x1A
+            rec.write('IBM VGA', 106, 'latin1');
+            return rec;
+        };
+        const sauced = Buffer.concat([diz, Buffer.from([0x1a]), sauceRecord()]);
+
+        const writeZip = entries => {
+            const archive = paths.join(dir, 'upload.zip');
+            fs.writeFileSync(archive, makeZip(entries));
+            return archive;
+        };
+
+        it('keeps the text and the SAUCE, apart, from a FILE_ID.DIZ among other files', function (done) {
+            if (!installed('unzip')) {
+                return this.skip();
+            }
+            const archive = writeZip([
+                { name: 'FILE_ID.DIZ', data: sauced },
+                { name: 'art.ans', data: 'not a description' },
+            ]);
+            scan(archive, done, fileEntry => {
+                assert.equal(fileEntry.desc, 'From the DIZ\r\n░▒▓█');
+                assert.equal(fileEntry.descSrc, 'descFile');
+                assert.equal(JSON.parse(fileEntry.meta.desc_sauce).title, 'A Title');
+            });
+        });
+
+        it('cuts a lone FILE_ID.DIZ before its record', function (done) {
+            if (!installed('unzip')) {
+                return this.skip();
+            }
+            const archive = writeZip([{ name: 'FILE_ID.DIZ', data: sauced }]);
+            scan(archive, done, fileEntry => {
+                assert.equal(fileEntry.desc, 'From the DIZ\r\n░▒▓█');
+            });
+        });
+
+        it('cuts nothing at a 0x1A with no record behind it', function (done) {
+            if (!installed('unzip')) {
+                return this.skip();
+            }
+            const data = Buffer.concat([diz, Buffer.from([0x1a]), Buffer.from('more')]);
+            const archive = writeZip([
+                { name: 'FILE_ID.DIZ', data },
+                { name: 'art.ans', data: 'not a description' },
+            ]);
+            scan(archive, done, fileEntry => {
+                assert.equal(fileEntry.desc, 'From the DIZ\r\n░▒▓█\x1amore');
             });
         });
     });

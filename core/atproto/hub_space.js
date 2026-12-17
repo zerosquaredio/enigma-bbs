@@ -1020,6 +1020,9 @@ class HubChat extends EventEmitter {
         //  text, audio or both (null: no voice). Lines said aloud are left
         //  out for audio, the sound alone (heard on the hub's listening page)
         this.hear = null;
+        //  whether others' typed lines are spoken to them (the hub's
+        //  build_voice.md §2e; null: the hub doesn't speak them)
+        this.speak = null;
         //  messages waiting for their sender's name, in order
         this.queue = [];
         this.lookup = null;
@@ -1377,6 +1380,9 @@ class HubChat extends EventEmitter {
                     }
                     if (body && 'string' === typeof body.hear) {
                         this.hear = body.hear;
+                    }
+                    if (body && 'boolean' === typeof body.speak) {
+                        this.speak = body.speak;
                     }
                     if (body && Array.isArray(body.muted)) {
                         this.muted = new Set(

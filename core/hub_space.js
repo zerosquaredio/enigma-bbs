@@ -293,6 +293,7 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             '|07/mutes             |08who you muted',
             "|07/report |08name what  tell the hub's admin, with what was just said",
             "|07/voice |08text|audio|both  others' voices as lines, as sound, or both",
+            "|07/voice spoken |08on|off  others' typed lines spoken to you, or not",
             "|07/listen            |08the hub's page that plays voices, for a browser",
             '|07/roomsound |08off|on|30 [1h]  voices here off, on, or lowered, where you have the say',
         ].forEach(line => this.addLine(line));
@@ -731,6 +732,13 @@ exports.getModule = class HubSpaceModule extends MenuModule {
 
     //  What the member gets of others' voices: their words as lines here
     //  (text), the sound alone on the listening page (audio), or both
+    //  whether others' typed lines are spoken (the hub's build_voice.md §2e)
+    spokenText(on) {
+        return on
+            ? "|08Others' typed lines are spoken to you on the listening page (|07/listen|08). |07/voice spoken off|08 stops it."
+            : "|08Others' typed lines aren't spoken to you. |07/voice spoken on|08 starts it.";
+    }
+
     voice(choice) {
         const Hearing = {
             text: 'as lines here only',
@@ -738,16 +746,40 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             both: 'as lines here, and as sound on the listening page (/listen)',
         };
         const now = this.chat && this.chat.hear;
+        const spoken = this.chat && 'boolean' === typeof this.chat.speak;
         if (!choice) {
-            return this.addLine(
+            this.addLine(
                 now
                     ? `|08You get voices ${Hearing[now] || Hearing.both}. |07/voice text|08, |07audio|08 or |07both|08 changes it.`
                     : '|08This hub has no voice, or you can only watch from here.'
             );
+            return spoken ? this.addLine(this.spokenText(this.chat.speak)) : undefined;
+        }
+        const typed = /^spoken(?:\s+(on|off))?$/.exec(choice);
+        if (typed && spoken) {
+            if (!typed[1]) {
+                return this.addLine(this.spokenText(this.chat.speak));
+            }
+            return this.call(
+                'POST',
+                HubSpace.VoicePath,
+                { speak: 'on' === typed[1] },
+                body => {
+                    if (this.chat) {
+                        this.chat.speak =
+                            'boolean' === typeof body.speak
+                                ? body.speak
+                                : 'on' === typed[1];
+                    }
+                    this.addLine(
+                        this.spokenText(this.chat ? this.chat.speak : 'on' === typed[1])
+                    );
+                }
+            );
         }
         if (!Hearing[choice]) {
             return this.addLine(
-                '|08Type |07/voice text|08, |07/voice audio|08 or |07/voice both|08.'
+                `|08Type |07/voice text|08, |07/voice audio|08 or |07/voice both|08${spoken ? '; |07/voice spoken on|08 or |07off|08' : ''}.`
             );
         }
         this.call('POST', HubSpace.VoicePath, { hear: choice }, body => {

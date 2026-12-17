@@ -12,8 +12,8 @@ exports.Header = 'Cyberspace-Protocol';
 //  board 1.1: what a member gets of others' voices (listChatPeople's hear,
 //  setVoice); 1.2: a room's sound from the door (setRoomSound), and a
 //  member's sysop in the presence report (the hub's build_voice.md §2f
-//  part 6)
-exports.Board = 'board=1.2';
+//  part 6); 1.3: setVoice's speak, typed lines spoken to the member (§2e)
+exports.Board = 'board=1.3';
 exports.Space = 'space=1.0';
 //  1.1: a manifest's files say their level and how they were made
 exports.Leaf = 'leaf=1.1';

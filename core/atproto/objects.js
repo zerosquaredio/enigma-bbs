@@ -225,6 +225,23 @@ function objects(config, cb) {
                 return next(i + 1);
             }
         }
+        //  how tall its model is drawn, in metres, whatever its file says
+        //  (the hub's H46): 0.1 to 10, only with a model
+        if (
+            undefined !== e.height &&
+            (undefined === e.model ||
+                !_.isFinite(e.height) ||
+                e.height < 0.1 ||
+                e.height > 10)
+        ) {
+            refuse(
+                label,
+                undefined === e.model
+                    ? 'it has a "height" but no "model"'
+                    : 'its "height" is how tall its model is drawn, in metres: 0.1 to 10'
+            );
+            return next(i + 1);
+        }
         //  its lighter model for 3D Low, made by its maker, and its own
         //  credit where it isn't the model's: only with a model
         if (
@@ -266,6 +283,9 @@ function objects(config, cb) {
                 ...(undefined === run ? {} : { run }),
                 ...(undefined === e.model ? {} : { modelPath: text(e.model, 4096) }),
                 ...(undefined === modelCredit ? {} : { modelCredit }),
+                ...(undefined === e.height
+                    ? {}
+                    : { heightCm: Math.round(e.height * 100) }),
                 ...(undefined === e.modelLow
                     ? {}
                     : { modelLowPath: text(e.modelLow, 4096) }),
@@ -378,6 +398,7 @@ function buildObject(o, did, config = Config(), now = new Date(), files = {}) {
                       mediaType: files.model.mediaType,
                   },
                   ...(o.modelCredit ? { modelCredit: o.modelCredit } : {}),
+                  ...(o.heightCm ? { heightCm: o.heightCm } : {}),
                   ...(files.modelLow
                       ? {
                             modelLow: {

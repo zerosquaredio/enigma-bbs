@@ -852,6 +852,32 @@ describe("AT publishing: the board's programs and live objects", () => {
             assert.equal(repo[ObjectType].fox.value.modelLow, undefined);
         });
 
+        it("says how tall its model is drawn, in centimetres, where it's given (the hub's H46)", async () => {
+            const b = Buffer.alloc(12);
+            b.write('glTF', 0, 'latin1');
+            b.writeUInt32LE(2, 4);
+            b.writeUInt32LE(12, 8);
+            const model = write('pet.glb', b);
+            testConfig.atProto.publishing.objects = [
+                berlin({ name: 'dog', model, height: 0.8 }),
+                berlin({ name: 'cat', model }),
+                berlin({ name: 'giant', model, height: 40 }),
+                berlin({ name: 'ghost', height: 1.2 }),
+            ];
+            const result = await call(Objects.publishObjects);
+            assert.equal(repo[ObjectType].dog.value.heightCm, 80);
+            assert.equal(
+                repo[ObjectType].cat.value.heightCm,
+                undefined,
+                'as its file is'
+            );
+            assert.deepEqual(
+                result.refused.map(x => x.entry),
+                ['giant', 'ghost'],
+                'too tall, or a height with no model, refused'
+            );
+        });
+
         it('publishes a mob as written, for the hub to check, and refuses one without its home or line', async () => {
             const mob = {
                 home: 'garden',

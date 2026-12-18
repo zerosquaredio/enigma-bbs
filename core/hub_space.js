@@ -240,6 +240,7 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             case '/silence':
             case '/unsilence':
             case '/respawn':
+            case '/role':
                 return this.moderate(word.slice(1), rest);
             case '/go':
                 return rest
@@ -310,9 +311,10 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             '|07/kick |08name        send them out of the place',
             '|07/ban |08name [7d] [why]  keep them out (for good unless a time)',
             '|07/unban |08name       let them back in',
-            '|07/silence |08name [1h] [why]  turn their sound off',
+            '|07/silence |08name [soft] [1h] [why]  turn their sound off (soft: starts silenced in each place)',
             '|07/unsilence |08name   let them be heard again',
             '|07/respawn |08name     put them back where one comes in',
+            "|07/role |08name spectator|guest|builder|moderator  may look not build, or as anyone; an owner's builder or moderator here",
         ].forEach(line => this.addLine(line));
         //  the hub's own commands, as it explains them
         const hub = (this.live && this.live.commands) || [];

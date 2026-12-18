@@ -1064,6 +1064,31 @@ describe('The hub space door', () => {
             });
         });
 
+        it('sends a moderation command to the hub as typed, for it to read (board 1.4)', async () => {
+            const asked = [];
+            HubSpace._setFetch(async (url, options) => {
+                asked.push({ url: String(url), body: options.body });
+                return new Response(JSON.stringify({ said: 'Sent to The Entryway.' }), {
+                    status: 200,
+                });
+            });
+            const reply = await HubSpace.hubCall(
+                settings(),
+                query(),
+                'POST',
+                HubSpace.ModeratePath,
+                { command: 'kick', text: 'bob via coolbbs' }
+            );
+            assert.deepEqual(reply, {
+                status: 200,
+                body: { said: 'Sent to The Entryway.' },
+            });
+            assert.deepEqual(asked[0], {
+                url: `${origin}/xrpc/nexus.cyberspace.board.moderate?bbs=coolbbs&did=${encodeURIComponent(Alice)}`,
+                body: JSON.stringify({ command: 'kick', text: 'bob via coolbbs' }),
+            });
+        });
+
         it('only watches when the hub will not let the member talk', async () => {
             HubSpace._setFetch(
                 async () =>

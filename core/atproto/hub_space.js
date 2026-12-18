@@ -42,6 +42,8 @@ exports.ReportPath = Protocols.Xrpc.report;
 exports.VoicePath = Protocols.Xrpc.setVoice;
 //  a room's sound, for a member with the say there (board 1.2)
 exports.RoomSoundPath = Protocols.Xrpc.setRoomSound;
+//  typed moderation commands, read by the hub (board 1.4)
+exports.ModeratePath = Protocols.Xrpc.moderate;
 //  a line someone said aloud, written down (the hub's build_voice.md §2b):
 //  an action beginning so
 exports.SpokenLine = /^says aloud, "/;

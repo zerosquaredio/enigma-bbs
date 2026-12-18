@@ -230,7 +230,17 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             case '/l':
                 return this.look(rest);
             case '/who':
+            case '/users':
                 return this.who();
+            //  moderation in Resonite's words (the hub's plan H48), where the
+            //  member has the say: the hub reads the rest and acts
+            case '/kick':
+            case '/ban':
+            case '/unban':
+            case '/silence':
+            case '/unsilence':
+            case '/respawn':
+                return this.moderate(word.slice(1), rest);
             case '/go':
                 return rest
                     ? this.move('go', { exit: rest })
@@ -296,6 +306,13 @@ exports.getModule = class HubSpaceModule extends MenuModule {
             "|07/voice spoken |08on|off  others' typed lines spoken to you, or not",
             "|07/listen            |08the hub's page that plays voices, for a browser",
             '|07/roomsound |08off|on|30 [1h]  voices here off, on, or lowered, where you have the say',
+            '|08Where you have the say (the hub says what it did):',
+            '|07/kick |08name        send them out of the place',
+            '|07/ban |08name [7d] [why]  keep them out (for good unless a time)',
+            '|07/unban |08name       let them back in',
+            '|07/silence |08name [1h] [why]  turn their sound off',
+            '|07/unsilence |08name   let them be heard again',
+            '|07/respawn |08name     put them back where one comes in',
         ].forEach(line => this.addLine(line));
         //  the hub's own commands, as it explains them
         const hub = (this.live && this.live.commands) || [];
@@ -828,6 +845,21 @@ exports.getModule = class HubSpaceModule extends MenuModule {
         }
         this.call('POST', HubSpace.RoomSoundPath, body, reply =>
             this.addLine(`|08${HubSpace.pipeSafe(String(reply.said || 'Done.'), 200)}`)
+        );
+    }
+
+    //  A moderation command (the hub's plan H48): /kick, /ban, /unban,
+    //  /silence, /unsilence, /respawn, then a name as shown here (or an
+    //  @handle), and for a ban or a silence a time and why. The hub reads
+    //  it, acts where the member has the say, and says what it did
+    moderate(command, rest) {
+        if (!rest) {
+            return this.addLine(
+                `|08Type |07/${command}|08 and a name as it is shown here.`
+            );
+        }
+        this.call('POST', HubSpace.ModeratePath, { command, text: rest }, reply =>
+            this.addLine(`|08${HubSpace.pipeSafe(String(reply.said || 'Done.'), 300)}`)
         );
     }
 

@@ -223,7 +223,7 @@ describe("AT publishing: the board's manifest", () => {
         );
         assert.equal(record.$type, ManifestType);
         assert.deepEqual(record.protocols, [
-            { name: 'board', version: '1.3' },
+            { name: 'board', version: '1.4' },
             { name: 'leaf', version: '1.3' },
         ]);
         assert.deepEqual(record.files, [

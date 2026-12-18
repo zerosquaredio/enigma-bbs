@@ -255,7 +255,7 @@ describe('Presence reports to the hub', () => {
             assert.equal(sent[0].init.method, 'POST');
             assert.equal(sent[0].init.headers.Authorization, 'Bearer hub_secret');
             //  the board protocol's version it speaks
-            assert.equal(sent[0].init.headers['Cyberspace-Protocol'], 'board=1.3');
+            assert.equal(sent[0].init.headers['Cyberspace-Protocol'], 'board=1.4');
             assert.equal(sent[0].init.redirect, 'error');
             assert.deepEqual(JSON.parse(sent[0].init.body), {
                 bbs: 'coolbbs',

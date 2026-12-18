@@ -389,6 +389,21 @@ function places(config) {
                 'its "reset" is { "every": 6, "empty": 15 }: put back as built every so many hours (1 to 720), and/or once empty so many minutes (1 to 1440)'
             );
         }
+        //  its house rules, shown at its door on the hub before anyone goes
+        //  in (the hub's plan H48 step 7)
+        if (
+            undefined !== e.houseRules &&
+            !(
+                _.isString(e.houseRules) &&
+                e.houseRules.trim() &&
+                Array.from(e.houseRules).length <= 1000
+            )
+        ) {
+            return refuse(
+                label,
+                'its "houseRules" are text (at most 1,000 letters) shown at its door before anyone goes in'
+            );
+        }
         //  its furnishings: models standing where each says (the hub draws
         //  them as they are), each named once
         const furniture = [];
@@ -496,6 +511,7 @@ function places(config) {
                   )
                 : undefined,
             reset: e.reset,
+            houseRules: _.isString(e.houseRules) ? e.houseRules.trim() : undefined,
             //  paths on the board, read as it publishes (roomFiles())
             modelPath: text(e.model, 4096),
             modelLowPath: text(e.modelLow, 4096),
@@ -750,6 +766,7 @@ function buildPlace(p, config = Config(), now = new Date(), files = {}) {
             items: p.items,
             mobs: p.mobs,
             reset: p.reset,
+            houseRules: p.houseRules,
             model: fileRef(files.model),
             modelCredit: files.model ? _.get(p, 'credits.model') : undefined,
             modelLow: files.model ? fileRef(files.modelLow) : undefined,

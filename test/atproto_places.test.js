@@ -624,6 +624,17 @@ describe("AT publishing: the board's rooms", () => {
         assert.match(bad.refused[1].reason, /its "mobs" are/);
     });
 
+    it("publishes a room's house rules, shown at its door on the hub (H48 step 7)", async () => {
+        testConfig.atProto.publishing.places = [
+            reading({ houseRules: '  Be kind. No spam.  ' }),
+            hall({ houseRules: 42 }),
+        ];
+        const result = await call(Places.publishPlaces);
+        assert.deepEqual(result.added, ['reading']);
+        assert.equal(repo[PlaceType].reading.houseRules, 'Be kind. No spam.');
+        assert.match(result.refused[0].reason, /its "houseRules" are text/);
+    });
+
     it('publishes ways into its text worlds, and refuses ones it cannot', async () => {
         testConfig.atProto.publishing.places = [
             reading({

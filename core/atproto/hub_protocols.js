@@ -17,7 +17,8 @@ exports.Board = 'board=1.3';
 exports.Space = 'space=1.0';
 //  1.1: a manifest's files say their level and how they were made
 //  1.2: a board's gallery, its files and models with their paths
-exports.Leaf = 'leaf=1.2';
+//  1.3: voices (kind voice, with a title) its members may speak in
+exports.Leaf = 'leaf=1.3';
 
 //  The board's calls by their XRPC names
 exports.Xrpc = {

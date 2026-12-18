@@ -1226,6 +1226,11 @@ module.exports = {
         description:
             "The board's gallery: the path of its top gallery.hjson, absolute or relative to the board's directory, in the folder that holds its models. It and the galleries it includes (in that folder, 6 deep, at most 64 files of 256 KB) are listed in the board's manifest, and hubs show the board's models in its order, under its headings. Not set: no gallery.",
     },
+    'atProto.publishing.voices': {
+        type: 'array',
+        description:
+            "Voices the board offers its members, to speak their typed lines in on hubs (the hub's build_voice.md §2e): each a Kokoro voice file (.kokoro, 522,240 bytes), a path absolute or relative to the board's directory, or { path, title, credit: { text, url, licence, licenceUrl } }. At most 50; listed in the board's manifest. Offer only voices you may share, none made to sound like a real person.",
+    },
     'atProto.publishing.models.maxBytes': {
         type: 'number',
         min: 1,

@@ -12,13 +12,15 @@
 //  Built from what the board publishes: its art, models (and their
 //  pictures), programs (and their sources) and types (assets.js), its
 //  rooms' own models and sounds (places.js), its looks by slot
-//  (looks.js), and its splash screen and emblem when they are offered.
-//  Written only when it changes.
+//  (looks.js), its voices (the hub's build_voice.md §2e: Kokoro voice
+//  files its members may speak their typed lines in), and its splash
+//  screen and emblem when they are offered. Written only when it changes.
 //
 const Config = require('../config').get;
 const AtProtoOAuth = require('./oauth_client');
 const Splash = require('./splash');
 const HubProtocols = require('./hub_protocols');
+const Places = require('./places');
 const { manifestTypes, DefaultNsidPrefix } = require('./const');
 
 const _ = require('lodash');
@@ -264,6 +266,95 @@ function galleryEntries(config, cb) {
     return setImmediate(() => cb(out, out.length ? root : null));
 }
 
+//  A Kokoro voice: 510 rows of 256 numbers (float32), always this size
+exports.VoiceBytes = 510 * 256 * 4;
+exports.MaxVoices = 50;
+
+//  Why |body| isn't a Kokoro voice, or null
+function voiceProblem(body) {
+    if (body.length !== exports.VoiceBytes) {
+        return `not a Kokoro voice (one is ${exports.VoiceBytes} bytes)`;
+    }
+    for (let i = 0; i < body.length; i += 4) {
+        const v = body.readFloatLE(i);
+        if (!Number.isFinite(v) || Math.abs(v) > 8) {
+            return 'not a Kokoro voice (its numbers are out of range)';
+        }
+    }
+    return null;
+}
+exports.voiceProblem = voiceProblem;
+
+//  A voice's name from its file's: "neon-cat.kokoro" is "Neon cat"
+function voiceTitle(file) {
+    const t = paths
+        .basename(file)
+        .replace(/\.kokoro$/i, '')
+        .replace(/[-_.]+/g, ' ')
+        .trim()
+        .slice(0, 40);
+    return t ? t.charAt(0).toUpperCase() + t.slice(1) : 'A voice';
+}
+
+//  The voices the board offers its members (atProto.publishing.voices
+//  (leaf 1.3): each a path to a .kokoro file, absolute or from the board's
+//  directory, or { path, title, credit }); those that aren't voices are
+//  logged and left out
+function voiceEntries(config, log = () => {}) {
+    const given = _.get(config, 'atProto.publishing.voices');
+    const out = [];
+    for (const v of Array.isArray(given) ? given.slice(0, exports.MaxVoices) : []) {
+        const named = _.isString(v)
+            ? v
+            : _.isPlainObject(v) && _.isString(v.path)
+              ? v.path
+              : null;
+        if (!named) {
+            continue;
+        }
+        const full = paths.isAbsolute(named)
+            ? named
+            : paths.join(__dirname, '../../', named);
+        let body;
+        try {
+            body = fs.readFileSync(full);
+        } catch (e) {
+            log(`voice ${named}: ${e.message}`);
+            continue;
+        }
+        const problem = voiceProblem(body);
+        if (problem) {
+            log(`voice ${named}: ${problem}`);
+            continue;
+        }
+        const title =
+            _.isPlainObject(v) && _.isString(v.title) && v.title.trim()
+                ? v.title
+                      .replace(/[\u0000-\u001f\u007f]/g, '')
+                      .trim()
+                      .slice(0, 40)
+                : voiceTitle(full);
+        const credit = _.isPlainObject(v) ? Places.creditOf(v.credit) : null;
+        out.push(
+            _.omitBy(
+                {
+                    sha256: crypto.createHash('sha256').update(body).digest('hex'),
+                    size: body.length,
+                    kind: 'voice',
+                    mediaType: 'application/x-kokoro-voice',
+                    for: 'voice',
+                    path: full,
+                    title,
+                    credit: credit || undefined,
+                },
+                _.isUndefined
+            )
+        );
+    }
+    return out;
+}
+exports.voiceEntries = voiceEntries;
+
 //  |entries| with their paths from the gallery's folder |root|, those in it
 //  (a model a gallery names by its path)
 function withGalleryPaths(entries, root) {
@@ -306,6 +397,8 @@ function buildManifest(entries, config = Config(), now = new Date()) {
                     //  where it is from the board's gallery's folder (leaf
                     //  1.2): a gallery file's, and a model's in that folder
                     path: e.galleryPath,
+                    //  a voice's name (leaf 1.3)
+                    title: e.title,
                 },
                 _.isUndefined
             )
@@ -337,7 +430,10 @@ function publishManifest(account, entries, cb) {
     return artEntries(account, config, art =>
         galleryEntries(config, (gallery, root) => {
             //  the gallery's files first, its top one first (the hub reads it so)
-            const all = withGalleryPaths([...gallery, ...art, ...entries], root);
+            const all = withGalleryPaths(
+                [...gallery, ...art, ...voiceEntries(config), ...entries],
+                root
+            );
             served.clear();
             loaded = true;
             for (const e of all) {

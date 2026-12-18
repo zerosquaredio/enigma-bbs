@@ -224,7 +224,7 @@ describe("AT publishing: the board's manifest", () => {
         assert.equal(record.$type, ManifestType);
         assert.deepEqual(record.protocols, [
             { name: 'board', version: '1.3' },
-            { name: 'leaf', version: '1.2' },
+            { name: 'leaf', version: '1.3' },
         ]);
         assert.deepEqual(record.files, [
             {
@@ -331,6 +331,71 @@ describe("AT publishing: the board's manifest", () => {
         const served = await new Promise(resolve => Manifest.lookup(sha(rooms), resolve));
         assert.deepEqual(served.body, rooms);
         assert.equal(served.mediaType, 'text/plain; charset=utf-8');
+    });
+
+    it('lists the voices it offers its members, named and credited, leaving out files that are not voices, and serves them', async () => {
+        //  a Kokoro voice: 510 rows of 256 small numbers
+        const voice = Buffer.alloc(Manifest.VoiceBytes);
+        for (let i = 0; i < voice.length; i += 4) {
+            voice.writeFloatLE(Math.sin(i) * 0.5, i);
+        }
+        const other = Buffer.from(voice);
+        other.writeFloatLE(0.25, 0);
+        const wild = Buffer.from(voice);
+        wild.writeFloatLE(1e9, 4);
+        const voices = paths.join(root, 'voices');
+        write(voices, 'neon-cat.kokoro', voice);
+        write(voices, 'b.kokoro', other);
+        write(voices, 'short.kokoro', Buffer.alloc(100));
+        write(voices, 'wild.kokoro', wild);
+        testConfig.atProto.publishing.voices = [
+            paths.join(voices, 'neon-cat.kokoro'),
+            {
+                path: paths.join(voices, 'b.kokoro'),
+                title: 'Basement\u0007 hum',
+                credit: {
+                    text: 'By Ana',
+                    licence: 'CC0-1.0',
+                    url: 'https://example.org/ana',
+                },
+            },
+            paths.join(voices, 'short.kokoro'),
+            paths.join(voices, 'wild.kokoro'),
+            paths.join(voices, 'missing.kokoro'),
+        ];
+        grant(Const.boardScope('nexus.cyberspace.dev'));
+        await call(Publishing.publishContent);
+        const listed = repo[ManifestType].self.files.filter(f => 'voice' === f.kind);
+        assert.deepEqual(
+            listed.map(f => [f.sha256, f.size, f.for, f.title, f.mediaType]),
+            [
+                [
+                    sha(voice),
+                    Manifest.VoiceBytes,
+                    'voice',
+                    'Neon cat',
+                    'application/x-kokoro-voice',
+                ],
+                [
+                    sha(other),
+                    Manifest.VoiceBytes,
+                    'voice',
+                    'Basement hum',
+                    'application/x-kokoro-voice',
+                ],
+            ]
+        );
+        assert.equal(listed[0].credit, undefined);
+        assert.deepEqual(
+            [listed[1].credit.text, listed[1].credit.url],
+            ['By Ana', 'https://example.org/ana']
+        );
+        const served = await new Promise(resolve => Manifest.lookup(sha(other), resolve));
+        assert.deepEqual(served.body, other);
+        assert.equal(
+            Manifest.voiceProblem(wild),
+            'not a Kokoro voice (its numbers are out of range)'
+        );
     });
 
     it("lists a room's own sound after the art, for its room, and serves it", async () => {
@@ -576,7 +641,7 @@ describe("AT publishing: the board's manifest", () => {
         const found = await get(url(sha(Skull)));
         assert.equal(found.statusCode, 200);
         assert.equal(found.headers['Content-Type'], 'text/x-ansi');
-        assert.equal(found.headers['Cyberspace-Protocol'], 'leaf=1.2');
+        assert.equal(found.headers['Cyberspace-Protocol'], 'leaf=1.3');
         assert.deepEqual(found.body, Skull);
         assert.equal((await get(url(sha(Logo)))).statusCode, 404);
     });
